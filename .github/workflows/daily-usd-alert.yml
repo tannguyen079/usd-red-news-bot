@@ -1,0 +1,46 @@
+name: Daily USD Red News Alert
+
+on:
+  schedule:
+    # 00:00 UTC = 07:00 AM giờ Việt Nam (UTC+7), từ Thứ Hai đến Thứ Sáu
+    - cron: '0 0 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      test_date:
+        description: 'Để trống để check hôm nay; hoặc nhập YYYY-MM-DD để test (vd: 2026-12-30)'
+        required: false
+        type: string
+      dry_run:
+        description: 'Chỉ in log, không gửi Telegram'
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  check-and-notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run USD red news check
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TEST_DATE: ${{ inputs.test_date }}
+          LOOKAHEAD_HOURS: '24'
+          # Bỏ comment dòng dưới nếu muốn lọc bỏ tin tồn kho dầu thô EIA (chỉ theo dõi Forex/Vàng)
+          # EXCLUDE_KEYWORDS: 'Crude Oil'
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python3 check_news.py --dry-run
+          else
+            python3 check_news.py
+          fi
