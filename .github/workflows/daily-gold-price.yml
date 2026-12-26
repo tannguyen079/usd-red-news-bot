@@ -1,0 +1,48 @@
+name: XAU/USD Gold Price Alert
+
+on:
+  schedule:
+    # Đầu 3 phiên giao dịch (giờ Việt Nam, UTC+7), Thứ Hai – Thứ Sáu:
+    # 00:00 UTC = 07:00 VN (Phiên Á)
+    - cron: '0 0 * * 1-5'
+    # 07:00 UTC = 14:00 VN (Phiên Âu)
+    - cron: '0 7 * * 1-5'
+    # 13:00 UTC = 20:00 VN (Phiên Mỹ)
+    - cron: '0 13 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      session_label:
+        description: 'Nhãn phiên tuỳ chọn (để trống để tự nhận theo giờ VN)'
+        required: false
+        type: string
+      dry_run:
+        description: 'Chỉ in log, không gửi Telegram'
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  fetch-and-notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run XAU/USD gold price check
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SESSION_LABEL: ${{ inputs.session_label }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python3 check_gold.py --dry-run
+          else
+            python3 check_gold.py
+          fi

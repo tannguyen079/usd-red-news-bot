@@ -50,3 +50,23 @@ Vào repo GitHub → **Settings** → **Secrets and variables** → **Actions** 
   ```bash
   python3 check_news.py --dry-run --test-date 2026-12-30
   ```
+
+---
+
+## Bot báo giá vàng XAU/USD (tách riêng)
+
+Workflow [`.github/workflows/daily-gold-price.yml`](.github/workflows/daily-gold-price.yml) chạy script [`check_gold.py`](check_gold.py) **độc lập** với tin đỏ USD, tận dụng lại 2 secrets có sẵn (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`).
+
+- **Lịch chạy mặc định (Thứ 2 – Thứ 6, giờ VN):**
+  - `07:00` VN (`0 0 * * 1-5` UTC) — **Phiên Á**
+  - `14:00` VN (`0 7 * * 1-5` UTC) — **Phiên Âu**
+  - `20:00` VN (`0 13 * * 1-5` UTC) — **Phiên Mỹ**
+- **Nguồn giá chính:** `api.gold-api.com/price/XAU` (spot XAU/USD, miễn phí, không cần API key).
+- **Nguồn dự phòng tự động:** `fawazahmed0/currency-api` (CDN jsDelivr, spot XAU/USD).
+- **Chỉ muốn báo 1 lần mỗi sáng `07:00`:** Mở `.github/workflows/daily-gold-price.yml` và thêm `#` trước 2 dòng cron `'0 7 * * 1-5'` và `'0 13 * * 1-5'`.
+- **Chạy thử ngay trên GitHub:** Vào tab **Actions** → chọn **XAU/USD Gold Price Alert** → **Run workflow** (có thể tick `dry_run` để chỉ xem log).
+- **Test trên máy cá nhân:**
+  ```bash
+  python3 check_gold.py --dry-run
+  ```
+
