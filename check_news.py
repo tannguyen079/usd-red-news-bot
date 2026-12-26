@@ -21,7 +21,6 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
-US_ET_TZ = ZoneInfo("America/New_York")
 
 WEEKDAYS_VI = {
     0: "Thứ Hai",
@@ -209,17 +208,10 @@ def format_vn_datetime(dt_utc: datetime) -> str:
     return f"{dt_vn.strftime('%H:%M')} · {weekday}, {dt_vn.strftime('%d/%m/%Y')}"
 
 
-def format_et_time(dt_utc: datetime) -> str:
-    dt_et = dt_utc.astimezone(US_ET_TZ)
-    tz_abbr = dt_et.tzname() or "ET"
-    return f"{dt_et.strftime('%H:%M')} {tz_abbr} ({dt_et.strftime('%d/%m')})"
-
-
 def build_telegram_message(
     events: list[dict[str, Any]],
     start_utc: datetime,
     end_utc: datetime,
-    source_label: str,
 ) -> str:
     start_vn = start_utc.astimezone(VN_TZ)
     end_vn = end_utc.astimezone(VN_TZ)
@@ -232,7 +224,6 @@ def build_telegram_message(
     for idx, ev in enumerate(events, start=1):
         title = html.escape(ev["title"])
         time_vn = format_vn_datetime(ev["time_utc"])
-        time_et = format_et_time(ev["time_utc"])
         if ev.get("time_mode") != "exact":
             time_vn = f"Chưa chốt giờ ({time_vn.split('· ', 1)[-1]})"
         forecast = html.escape(str(ev["forecast"]))
@@ -240,11 +231,10 @@ def build_telegram_message(
         tag = " <i>(ưu tiên Fed/vĩ mô)</i>" if ev.get("promoted") else ""
 
         lines.append(f"<b>{idx}. {title}</b>{tag}")
-        lines.append(f"   ⏰ <b>{time_vn}</b> | <i>Mỹ: {time_et}</i>")
+        lines.append(f"   ⏰ <b>{time_vn}</b>")
         lines.append(f"   📊 Dự báo: <b>{forecast}</b> | Kỳ trước: <b>{previous}</b>")
         lines.append("")
 
-    lines.append(f"<i>Nguồn: {html.escape(source_label)} · Chú ý giãn spread & biến động mạnh quanh giờ ra tin.</i>")
     return "\n".join(lines).strip()
 
 
@@ -341,7 +331,8 @@ def main() -> int:
         print(f"No high-impact USD news found via {source_used}. Staying silent.")
         return 0
 
-    message = build_telegram_message(red_events, start_utc, end_utc, source_used)
+    message = build_telegram_message(red_events, start_utc, end_utc)
+    print(f"Source used: {source_used}")
     print("--- MESSAGE PREVIEW ---")
     print(message)
     print("-----------------------")
