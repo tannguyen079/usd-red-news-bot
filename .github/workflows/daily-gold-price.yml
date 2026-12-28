@@ -1,14 +1,8 @@
 name: XAU/USD Gold Price Alert
 
+# Workflow cũ chỉ giữ khả năng chạy thủ công để kiểm tra.
+# Lịch tự động cập nhật giá mỗi giờ được quản lý riêng trong hourly-gold-price.yml.
 on:
-  schedule:
-    # Đầu 3 phiên giao dịch (giờ Việt Nam, UTC+7), Thứ Hai – Thứ Sáu:
-    # 00:00 UTC = 07:00 VN (Phiên Á)
-    - cron: '0 0 * * 1-5'
-    # 07:00 UTC = 14:00 VN (Phiên Âu)
-    - cron: '0 7 * * 1-5'
-    # 13:00 UTC = 20:00 VN (Phiên Mỹ)
-    - cron: '0 13 * * 1-5'
   workflow_dispatch:
     inputs:
       session_label:
