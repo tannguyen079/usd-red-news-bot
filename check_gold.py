@@ -68,13 +68,13 @@ def infer_session_label(now_vn: datetime, override: str | None = None) -> str:
     if override:
         return override.strip()
     hour = now_vn.hour
-    if 6 <= hour < 12:
+    if 7 <= hour < 14:
         return "Phiên Á"
-    if 12 <= hour < 18:
+    if 14 <= hour < 19:
         return "Phiên Âu"
-    if 18 <= hour < 24:
+    if 19 <= hour <= 23:
         return "Phiên Mỹ"
-    return "Cập nhật nhanh"
+    return "Ngoài khung phiên"
 
 
 def fetch_from_gold_api() -> dict[str, Any]:
