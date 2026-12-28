@@ -70,3 +70,13 @@ Workflow [`.github/workflows/daily-gold-price.yml`](.github/workflows/daily-gold
   python3 check_gold.py --dry-run
   ```
 
+### Cập nhật giá vàng XAU/USD mỗi giờ
+
+Workflow mới [`.github/workflows/hourly-gold-price.yml`](.github/workflows/hourly-gold-price.yml) gửi giá XAU/USD lên Telegram **mỗi giờ từ 07:01 đến 23:01 giờ Việt Nam, Thứ Hai–Thứ Sáu** (GitHub Actions cron chạy ở phút 01 UTC 00–16). Workflow dùng lại `check_gold.py` và hai secrets Telegram hiện có; không thay đổi workflow giá vàng 3 phiên hoặc bot tin đỏ USD.
+
+- Lịch: `1 0-16 * * 1-5` (UTC) = 07:01, 08:01, ... 23:01 (giờ Việt Nam).
+- Nhãn Telegram: **Cập nhật mỗi giờ**.
+- Chạy thủ công: chọn workflow **XAU/USD Hourly Gold Price Alert** trong tab Actions. Mặc định `dry_run=true` để xem nội dung log mà không gửi tin; bỏ chọn để gửi Telegram thật.
+- Lưu ý: lịch cũ 3 phiên vẫn giữ nguyên (07:00, 14:00, 20:00), nên sẽ có thêm bản tin theo lịch cũ và bản tin theo giờ sau đó 1 phút ở các mốc này.
+- GitHub Actions có thể chạy cron trễ vài phút; mốc 07:01 là thời điểm lên lịch, không phải cam kết Telegram nhận đúng từng giây.
+
