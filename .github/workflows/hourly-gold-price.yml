@@ -1,0 +1,38 @@
+name: XAU/USD Hourly Gold Price Alert
+
+on:
+  schedule:
+    # 00:01–16:01 UTC = 07:01–23:01 giờ Việt Nam (UTC+7), Thứ Hai–Thứ Sáu.
+    - cron: '1 0-16 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Chỉ xem log, không gửi Telegram'
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  hourly-price-update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Send hourly XAU/USD price to Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SESSION_LABEL: 'Cập nhật mỗi giờ'
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dry_run }}" = "true" ]; then
+            python3 check_gold.py --dry-run
+          else
+            python3 check_gold.py
+          fi
