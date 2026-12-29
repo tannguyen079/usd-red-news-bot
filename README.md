@@ -90,7 +90,8 @@ Workflow [`.github/workflows/hourly-gold-price.yml`](.github/workflows/hourly-go
 
 ---
 
-## Phương án tối ưu nhất: Cloudflare Workers (khuyên dùng)
+## Phương án tối ưu nhất: Cloudflare Workers hoặc Google Apps Script
 
-Xem hướng dẫn tại [`cloudflare-worker/README.md`](cloudflare-worker/README.md) để gộp cả **báo giá vàng XAU/USD mỗi giờ (`07:00–23:00` VN)** và **tin đỏ USD (`07:00` VN)** vào 1 Cloudflare Worker miễn phí — **đúng từng phút, không trễ, không bị GitHub tạm dừng sau 60 ngày**.
+- **Cloudflare Workers:** Xem [`cloudflare-worker/README.md`](cloudflare-worker/README.md) — chuẩn từng phút, miễn phí, không bị GitHub tạm dừng sau 60 ngày.
+- **Google Apps Script (nếu không vào được Cloudflare):** Xem [`google-apps-script/README.md`](google-apps-script/README.md) — chạy thẳng trên tài khoản Google/Gmail sẵn có, miễn phí, ổn định ở Việt Nam, chống gửi trùng theo giờ/ngày.
 

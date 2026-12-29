@@ -1,0 +1,524 @@
+/**
+ * Google Apps Script: Báo giá vàng XAU/USD mỗi giờ (07:00–23:00 VN) + Tin đỏ USD (07:00 VN)
+ * Chạy 100% miễn phí trên máy chủ Google — không cần Cloudflare, không phụ thuộc cron GitHub Actions.
+ *
+ * Cài đặt nhanh:
+ * 1. Vào Project Settings -> Script Properties, thêm 2 biến:
+ *      - TELEGRAM_BOT_TOKEN
+ *      - TELEGRAM_CHAT_ID
+ *    (Tuỳ chọn: EXCLUDE_KEYWORDS = "Crude Oil", LOOKAHEAD_HOURS = "24")
+ * 2. Chọn hàm testDryRun() -> Run để kiểm tra (không gửi Telegram).
+ * 3. Chọn hàm setupTriggers() -> Run để tự tạo lịch chạy T2–T6 (07:00–23:00 giờ VN).
+ */
+
+var VN_TZ = "Asia/Ho_Chi_Minh";
+var GOLD_API_URL = "https://api.gold-api.com/price/XAU";
+var CURRENCY_API_FALLBACK_URL =
+  "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/xau.json";
+
+var WEEKDAYS_VI = {
+  Mon: "Thứ Hai",
+  Tue: "Thứ Ba",
+  Wed: "Thứ Tư",
+  Thu: "Thứ Năm",
+  Fri: "Thứ Sáu",
+  Sat: "Thứ Bảy",
+  Sun: "Chủ Nhật",
+};
+
+var ALWAYS_HIGH_KEYWORDS = [
+  "fomc",
+  "federal funds rate",
+  "fed interest rate",
+  "fed chair",
+  "nonfarm payroll",
+  "non-farm payroll",
+  "consumer price index",
+  "core cpi",
+  "core pce",
+  "pce price index",
+  "gdp growth rate",
+  "gross domestic product",
+  "ism manufacturing pmi",
+  "ism services pmi",
+];
+
+// =============================================================================
+// Entry points (chạy thủ công hoặc qua Trigger)
+// =============================================================================
+
+/**
+ * Chạy tự động theo lịch (17 trigger mỗi ngày lúc 07:00–23:00 giờ VN).
+ * Tự bỏ qua Thứ 7 / Chủ Nhật và chống gửi trùng trong cùng giờ / cùng ngày.
+ */
+function runScheduled() {
+  var now = new Date();
+  var dayShort = Utilities.formatDate(now, VN_TZ, "E"); // Mon..Sun
+  var hourVn = Number(Utilities.formatDate(now, VN_TZ, "H"));
+  var dateKey = Utilities.formatDate(now, VN_TZ, "yyyy-MM-dd");
+  var hourKey = dateKey + "-" + String(hourVn).padStart(2, "0");
+
+  if (dayShort === "Sat" || dayShort === "Sun") {
+    Logger.log("Weekend (" + dateKey + "), skipping.");
+    return;
+  }
+  if (hourVn < 7 || hourVn > 23) {
+    Logger.log("Outside 07:00-23:59 VN (" + hourVn + "h), skipping.");
+    return;
+  }
+
+  var props = PropertiesService.getScriptProperties();
+
+  // 1. Báo giá vàng mỗi giờ (chống gửi trùng cùng khung giờ)
+  if (props.getProperty("LAST_GOLD_HOUR") !== hourKey) {
+    try {
+      var goldResult = runGoldPriceCheck_(false, now);
+      props.setProperty("LAST_GOLD_HOUR", hourKey);
+      Logger.log("Gold OK: " + JSON.stringify(goldResult));
+    } catch (err) {
+      Logger.log("Gold ERROR: " + err);
+    }
+  } else {
+    Logger.log("Gold already sent for " + hourKey + ", skipping duplicate.");
+  }
+
+  // 2. Kiểm tra tin đỏ USD đúng 1 lần mỗi sáng ở khung 07:00 VN
+  if (hourVn === 7 && props.getProperty("LAST_USD_NEWS_DATE") !== dateKey) {
+    try {
+      var newsResult = runUsdNewsCheck_(false, null, now);
+      props.setProperty("LAST_USD_NEWS_DATE", dateKey);
+      Logger.log("USD News OK: " + JSON.stringify(newsResult));
+    } catch (err) {
+      Logger.log("USD News ERROR: " + err);
+    }
+  }
+}
+
+/**
+ * Chạy thử cả giá vàng và tin đỏ USD (ngày 30/12/2026) — KHÔNG gửi Telegram.
+ */
+function testDryRun() {
+  var gold = runGoldPriceCheck_(true, new Date());
+  Logger.log("=== GOLD PREVIEW ===\n" + gold.message);
+
+  var news = runUsdNewsCheck_(true, "2026-12-30", new Date());
+  Logger.log("=== USD NEWS PREVIEW (2026-12-30) ===\n" + (news.message || "(không có tin đỏ)"));
+}
+
+/**
+ * Gửi thử ngay giá vàng thật về Telegram để kiểm tra token & chat ID.
+ */
+function testSendGoldNow() {
+  var gold = runGoldPriceCheck_(false, new Date());
+  Logger.log("Sent gold test: " + JSON.stringify(gold));
+}
+
+/**
+ * Cài đặt lại toàn bộ Trigger tự động 07:00–23:00 giờ VN (chạy 1 lần duy nhất).
+ */
+function setupTriggers() {
+  var existing = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < existing.length; i++) {
+    if (existing[i].getHandlerFunction() === "runScheduled") {
+      ScriptApp.deleteTrigger(existing[i]);
+    }
+  }
+
+  for (var h = 7; h <= 23; h++) {
+    ScriptApp.newTrigger("runScheduled")
+      .timeBased()
+      .everyDays(1)
+      .atHour(h)
+      .nearMinute(0)
+      .inTimezone(VN_TZ)
+      .create();
+  }
+  Logger.log("Created 17 hourly triggers (07:00–23:00 Asia/Ho_Chi_Minh).");
+}
+
+/**
+ * Xoá toàn bộ Trigger tự động của bot nếu muốn tạm dừng.
+ */
+function removeTriggers() {
+  var existing = ScriptApp.getProjectTriggers();
+  var removed = 0;
+  for (var i = 0; i < existing.length; i++) {
+    if (existing[i].getHandlerFunction() === "runScheduled") {
+      ScriptApp.deleteTrigger(existing[i]);
+      removed++;
+    }
+  }
+  Logger.log("Removed " + removed + " trigger(s).");
+}
+
+// =============================================================================
+// Helpers
+// =============================================================================
+
+function escapeHtml_(text) {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function getWeekdayVi_(date) {
+  var dayShort = Utilities.formatDate(date, VN_TZ, "E");
+  return WEEKDAYS_VI[dayShort] || dayShort;
+}
+
+function formatVnDateTime_(date) {
+  var hhmm = Utilities.formatDate(date, VN_TZ, "HH:mm");
+  var dmy = Utilities.formatDate(date, VN_TZ, "dd/MM/yyyy");
+  return hhmm + " · " + getWeekdayVi_(date) + ", " + dmy;
+}
+
+function fetchJsonWithRetry_(url, retries) {
+  var maxRetries = retries === undefined ? 2 : retries;
+  var lastErr = null;
+  for (var attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      var resp = UrlFetchApp.fetch(url, {
+        method: "get",
+        muteHttpExceptions: true,
+        headers: {
+          "User-Agent": "xauusd-usd-alert-gas/1.0",
+          Accept: "application/json",
+        },
+      });
+      var code = resp.getResponseCode();
+      if (code < 200 || code >= 300) {
+        throw new Error("HTTP " + code + " from " + url);
+      }
+      return JSON.parse(resp.getContentText());
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxRetries) {
+        Utilities.sleep(1500 * (attempt + 1));
+      }
+    }
+  }
+  throw lastErr;
+}
+
+function getTelegramConfig_() {
+  var props = PropertiesService.getScriptProperties();
+  var token = (props.getProperty("TELEGRAM_BOT_TOKEN") || "").trim();
+  var chatId = (props.getProperty("TELEGRAM_CHAT_ID") || "").trim();
+  if (!token || !chatId) {
+    throw new Error("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID in Script Properties");
+  }
+  return { token: token, chatId: chatId };
+}
+
+function sendTelegramMessage_(text) {
+  var cfg = getTelegramConfig_();
+  var url = "https://api.telegram.org/bot" + cfg.token + "/sendMessage";
+  var resp = UrlFetchApp.fetch(url, {
+    method: "post",
+    contentType: "application/json",
+    muteHttpExceptions: true,
+    payload: JSON.stringify({
+      chat_id: cfg.chatId,
+      text: text,
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+    }),
+  });
+  var code = resp.getResponseCode();
+  var body = JSON.parse(resp.getContentText());
+  if (code < 200 || code >= 300 || !body.ok) {
+    throw new Error("Telegram API error (" + code + "): " + JSON.stringify(body));
+  }
+}
+
+// =============================================================================
+// XAU/USD Gold Price
+// =============================================================================
+
+function inferSessionLabel_(date) {
+  var hour = Number(Utilities.formatDate(date, VN_TZ, "H"));
+  if (hour >= 7 && hour < 14) return "Phiên Á";
+  if (hour >= 14 && hour < 19) return "Phiên Âu";
+  if (hour >= 19 && hour <= 23) return "Phiên Mỹ";
+  return "Ngoài khung phiên";
+}
+
+function fetchGoldFromGoldApi_() {
+  var data = fetchJsonWithRetry_(GOLD_API_URL, 2);
+  var price = Number(data && data.price);
+  if (!isFinite(price) || price <= 0) {
+    throw new Error("Invalid price in gold-api.com response: " + JSON.stringify(data));
+  }
+  var updated = data.updatedAt ? new Date(data.updatedAt) : new Date();
+  return {
+    price: price,
+    updatedLabel: formatVnDateTime_(updated) + " (giờ VN)",
+    source: "gold-api.com",
+  };
+}
+
+function fetchGoldFromCurrencyApi_() {
+  var data = fetchJsonWithRetry_(CURRENCY_API_FALLBACK_URL, 2);
+  var price = Number(data && data.xau && data.xau.usd);
+  if (!isFinite(price) || price <= 0) {
+    throw new Error("Invalid xau.usd in currency-api response: " + JSON.stringify(data));
+  }
+  var rawDate = String((data && data.date) || "").trim();
+  var updatedLabel;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+    var parts = rawDate.split("-");
+    updatedLabel = "Ngày " + parts[2] + "/" + parts[1] + "/" + parts[0] + " (nguồn dự phòng)";
+  } else {
+    updatedLabel = formatVnDateTime_(new Date()) + " (giờ VN, nguồn dự phòng)";
+  }
+  return {
+    price: price,
+    updatedLabel: updatedLabel,
+    source: "currency-api (jsDelivr)",
+  };
+}
+
+function formatUsdPrice_(value) {
+  var parts = value.toFixed(2).split(".");
+  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return "$" + parts.join(".");
+}
+
+function runGoldPriceCheck_(dryRun, nowDate) {
+  var quote = null;
+  var errors = [];
+
+  try {
+    quote = fetchGoldFromGoldApi_();
+  } catch (err) {
+    errors.push("gold-api.com: " + err.message);
+  }
+
+  if (!quote) {
+    try {
+      quote = fetchGoldFromCurrencyApi_();
+    } catch (err) {
+      errors.push("currency-api: " + err.message);
+    }
+  }
+
+  if (!quote) {
+    throw new Error("All gold sources failed: " + errors.join(" | "));
+  }
+
+  var sessionLabel = inferSessionLabel_(nowDate || new Date());
+  var message = [
+    "🥇 <b>GIÁ VÀNG XAU/USD · " + escapeHtml_(sessionLabel) + "</b>",
+    "💵 Giá giao ngay: <b>" + formatUsdPrice_(quote.price) + " / oz</b>",
+    "⏰ Cập nhật: <code>" + escapeHtml_(quote.updatedLabel) + "</code>",
+  ].join("\n");
+
+  if (!dryRun) {
+    sendTelegramMessage_(message);
+  }
+
+  return { source: quote.source, price: quote.price, session: sessionLabel, sent: !dryRun, message: message };
+}
+
+// =============================================================================
+// USD Red News
+// =============================================================================
+
+function formatBiquoteValue_(value, unit, multiplier) {
+  if (value === null || value === undefined || value === "") return "—";
+  var numStr = typeof value === "number" ? String(Number(value.toPrecision(12))) : String(value);
+  var suffixMap = { thousands: "K", millions: "M", billions: "B", trillions: "T" };
+  var multSuffix = suffixMap[String(multiplier || "").toLowerCase()] || "";
+  var unitLower = String(unit || "").toLowerCase();
+  if (unitLower === "percent" || unitLower === "%") return numStr + "%";
+  if (unitLower === "currency") return "$" + numStr + multSuffix;
+  if (multSuffix) return numStr + multSuffix;
+  return numStr;
+}
+
+function fetchNewsFromBiquote_(startUtc, endUtc) {
+  var dateFrom = Utilities.formatDate(new Date(startUtc.getTime() - 86400000), "UTC", "yyyy-MM-dd");
+  var dateTo = Utilities.formatDate(new Date(endUtc.getTime() + 86400000), "UTC", "yyyy-MM-dd");
+  var url = "https://biquote.io/api/calendar?countries=US&from=" + dateFrom + "&to=" + dateTo;
+  var rows = fetchJsonWithRetry_(url, 2);
+  if (!Array.isArray(rows)) {
+    throw new Error("biquote.io unexpected payload");
+  }
+  var events = [];
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    if (String(row.currency || "").toUpperCase() !== "USD" || !row.time) continue;
+    var prevRaw =
+      row.revisedPrevious !== null && row.revisedPrevious !== undefined
+        ? row.revisedPrevious
+        : row.previous;
+    events.push({
+      timeUtc: new Date(row.time),
+      title: String(row.name || "").trim(),
+      impact: String(row.importance || "").toLowerCase(),
+      forecast: formatBiquoteValue_(row.forecast, row.unit, row.multiplier),
+      previous: formatBiquoteValue_(prevRaw, row.unit, row.multiplier),
+      timeMode: String(row.timeMode || "exact").toLowerCase(),
+      source: "biquote.io",
+    });
+  }
+  return events;
+}
+
+function fetchNewsFromShowMyTrades_(days) {
+  var safeDays = Math.max(1, Math.min(days, 30));
+  var url = "https://showmytrades.com/api/public/calendar/v1?currency=USD&impact=all&days=" + safeDays;
+  var payload = fetchJsonWithRetry_(url, 2);
+  var rows = payload && Array.isArray(payload.events) ? payload.events : [];
+  var events = [];
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    if (String(row.currency || "").toUpperCase() !== "USD" || !row.time) continue;
+    events.push({
+      timeUtc: new Date(row.time),
+      title: String(row.title || "").trim(),
+      impact: String(row.impact || "").toLowerCase(),
+      forecast: row.forecast || "—",
+      previous: row.previous || "—",
+      timeMode: String(row.status || "").toLowerCase() === "tentative" ? "tentative" : "exact",
+      source: "showmytrades.com",
+    });
+  }
+  return events;
+}
+
+function runUsdNewsCheck_(dryRun, testDateStr, nowDate) {
+  var props = PropertiesService.getScriptProperties();
+  var excludeRaw = props.getProperty("EXCLUDE_KEYWORDS");
+  if (excludeRaw === null) excludeRaw = "Crude Oil";
+  var excludeKeywords = excludeRaw
+    .split(",")
+    .map(function (s) {
+      return s.trim().toLowerCase();
+    })
+    .filter(Boolean);
+  var lookaheadHours = Math.max(1, Number(props.getProperty("LOOKAHEAD_HOURS") || "24"));
+
+  var startUtc;
+  if (testDateStr) {
+    startUtc = new Date(testDateStr + "T00:00:00.000Z"); // 07:00 ICT
+  } else {
+    startUtc = new Date((nowDate || new Date()).getTime());
+    startUtc.setUTCMinutes(0, 0, 0);
+  }
+  var endUtc = new Date(startUtc.getTime() + lookaheadHours * 3600000);
+
+  var events = [];
+  var sourceUsed = "";
+  var errors = [];
+
+  try {
+    events = fetchNewsFromBiquote_(startUtc, endUtc);
+    sourceUsed = "biquote.io";
+  } catch (err) {
+    errors.push("biquote.io: " + err.message);
+  }
+
+  if (!sourceUsed) {
+    try {
+      events = fetchNewsFromShowMyTrades_(Math.max(2, Math.floor(lookaheadHours / 24) + 2));
+      sourceUsed = "showmytrades.com";
+    } catch (err) {
+      errors.push("showmytrades.com: " + err.message);
+    }
+  }
+
+  if (!sourceUsed) {
+    throw new Error("All calendar sources failed: " + errors.join(" | "));
+  }
+
+  var selectedMap = {};
+  var startMs = startUtc.getTime();
+  var endMs = endUtc.getTime();
+
+  for (var i = 0; i < events.length; i++) {
+    var ev = events[i];
+    var ms = ev.timeUtc.getTime();
+    if (isNaN(ms) || ms < startMs || ms >= endMs) continue;
+    var titleL = ev.title.toLowerCase();
+    var excluded = excludeKeywords.some(function (kw) {
+      return titleL.indexOf(kw) !== -1;
+    });
+    if (excluded) continue;
+
+    var promoted = false;
+    var include = ev.impact === "high";
+    if (!include && (ev.impact === "medium" || ev.impact === "low")) {
+      if (
+        ALWAYS_HIGH_KEYWORDS.some(function (kw) {
+          return titleL.indexOf(kw) !== -1;
+        })
+      ) {
+        include = true;
+        promoted = true;
+      }
+    }
+    if (!include) continue;
+
+    var key = titleL + "|" + ev.timeUtc.toISOString();
+    if (!selectedMap[key]) {
+      selectedMap[key] = {
+        timeUtc: ev.timeUtc,
+        title: ev.title,
+        forecast: ev.forecast,
+        previous: ev.previous,
+        timeMode: ev.timeMode,
+        promoted: promoted,
+      };
+    }
+  }
+
+  var selected = Object.keys(selectedMap)
+    .map(function (k) {
+      return selectedMap[k];
+    })
+    .sort(function (a, b) {
+      return a.timeUtc.getTime() - b.timeUtc.getTime() || a.title.localeCompare(b.title);
+    });
+
+  if (selected.length === 0) {
+    return { source: sourceUsed, count: 0, sent: false, message: null };
+  }
+
+  var lines = [
+    "🔴 <b>CẢNH BÁO TIN ĐỎ USD (" + selected.length + " sự kiện)</b>",
+    "🗓 Khung theo dõi: <code>" +
+      Utilities.formatDate(startUtc, VN_TZ, "HH:mm dd/MM") +
+      "</code> → <code>" +
+      Utilities.formatDate(endUtc, VN_TZ, "HH:mm dd/MM/yyyy") +
+      "</code> (giờ VN)",
+    "",
+  ];
+
+  for (var j = 0; j < selected.length; j++) {
+    var item = selected[j];
+    var timeVn = formatVnDateTime_(item.timeUtc);
+    if (item.timeMode !== "exact") {
+      timeVn = "Chưa chốt giờ (" + Utilities.formatDate(item.timeUtc, VN_TZ, "dd/MM/yyyy") + ")";
+    }
+    var tag = item.promoted ? " <i>(ưu tiên Fed/vĩ mô)</i>" : "";
+    lines.push("<b>" + (j + 1) + ". " + escapeHtml_(item.title) + "</b>" + tag);
+    lines.push("   ⏰ <b>" + timeVn + "</b>");
+    lines.push(
+      "   📊 Dự báo: <b>" +
+        escapeHtml_(item.forecast) +
+        "</b> | Kỳ trước: <b>" +
+        escapeHtml_(item.previous) +
+        "</b>"
+    );
+    lines.push("");
+  }
+
+  var message = lines.join("\n").trim();
+  if (!dryRun) {
+    sendTelegramMessage_(message);
+  }
+  return { source: sourceUsed, count: selected.length, sent: !dryRun, message: message };
+}
