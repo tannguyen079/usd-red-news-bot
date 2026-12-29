@@ -1,10 +1,8 @@
 name: XAU/USD Hourly Gold Price Alert
 
+# Lịch tự động đã chuyển sang Google Apps Script để tránh trễ giờ/rớt lượt và gửi trùng.
+# Workflow này giữ lại để chạy kiểm tra thủ công khi cần.
 on:
-  schedule:
-    # Đặt ở phút 17 để tránh cao điểm :00/:01 toàn cầu trên GitHub Actions.
-    # 00:17–16:17 UTC = 07:17–23:17 giờ Việt Nam (UTC+7), Thứ Hai–Thứ Sáu.
-    - cron: '17 0-16 * * 1-5'
   workflow_dispatch:
     inputs:
       dry_run:

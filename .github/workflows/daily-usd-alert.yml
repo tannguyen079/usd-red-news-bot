@@ -1,9 +1,8 @@
 name: Daily USD Red News Alert
 
+# Lịch tự động đã chuyển sang Google Apps Script để tránh trễ giờ và gửi trùng.
+# Workflow này giữ lại để chạy kiểm tra thủ công khi cần.
 on:
-  schedule:
-    # 00:00 UTC = 07:00 AM giờ Việt Nam (UTC+7), từ Thứ Hai đến Thứ Sáu
-    - cron: '0 0 * * 1-5'
   workflow_dispatch:
     inputs:
       test_date:
