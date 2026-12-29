@@ -55,16 +55,13 @@ Vào repo GitHub → **Settings** → **Secrets and variables** → **Actions** 
 
 ## Bot báo giá vàng XAU/USD (tách riêng)
 
-Workflow [`.github/workflows/daily-gold-price.yml`](.github/workflows/daily-gold-price.yml) chạy script [`check_gold.py`](check_gold.py) **độc lập** với tin đỏ USD, tận dụng lại 2 secrets có sẵn (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`).
+Script [`check_gold.py`](check_gold.py) chạy **độc lập** với bot tin đỏ USD, tận dụng lại 2 secrets có sẵn (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`).
 
-- **Lịch chạy mặc định (Thứ 2 – Thứ 6, giờ VN):**
-  - `07:00` VN (`0 0 * * 1-5` UTC) — **Phiên Á**
-  - `14:00` VN (`0 7 * * 1-5` UTC) — **Phiên Âu**
-  - `20:00` VN (`0 13 * * 1-5` UTC) — **Phiên Mỹ**
-- **Nguồn giá chính:** `api.gold-api.com/price/XAU` (spot XAU/USD, miễn phí, không cần API key).
+- **Nguồn giá chính:** `api.gold-api.com/price/XAU` (spot XAU/USD, miễn phí, không cần API key, tự retry khi lỗi tạm thời).
 - **Nguồn dự phòng tự động:** `fawazahmed0/currency-api` (CDN jsDelivr, spot XAU/USD).
-- **Chỉ muốn báo 1 lần mỗi sáng `07:00`:** Mở `.github/workflows/daily-gold-price.yml` và thêm `#` trước 2 dòng cron `'0 7 * * 1-5'` và `'0 13 * * 1-5'`.
-- **Chạy thử ngay trên GitHub:** Vào tab **Actions** → chọn **XAU/USD Gold Price Alert** → **Run workflow** (có thể tick `dry_run` để chỉ xem log).
+- **Nhãn Telegram tự động theo giờ Việt Nam:** **Phiên Á** (`07:00–13:59`), **Phiên Âu** (`14:00–18:59`), **Phiên Mỹ** (`19:00–23:59`).
+- **Chặn gửi lúc nửa đêm khi GitHub xả job trễ:** Khi chạy theo `schedule`, workflow tự bật `ONLY_ACTIVE_HOURS=true` để bỏ qua nếu thời điểm thực thi rơi vào `00:00–06:59` giờ VN (như lần bị trễ tới `03:40` sáng).
+- **Workflow cũ [`.github/workflows/daily-gold-price.yml`](.github/workflows/daily-gold-price.yml):** Đã tắt lịch tự động 3 phiên, chỉ giữ `workflow_dispatch` để chạy thủ công khi cần.
 - **Test trên máy cá nhân:**
   ```bash
   python3 check_gold.py --dry-run
@@ -72,11 +69,22 @@ Workflow [`.github/workflows/daily-gold-price.yml`](.github/workflows/daily-gold
 
 ### Cập nhật giá vàng XAU/USD mỗi giờ
 
-Workflow mới [`.github/workflows/hourly-gold-price.yml`](.github/workflows/hourly-gold-price.yml) gửi giá XAU/USD lên Telegram **mỗi giờ từ 07:01 đến 23:01 giờ Việt Nam, Thứ Hai–Thứ Sáu** (GitHub Actions cron chạy ở phút 01 UTC 00–16). Workflow dùng lại `check_gold.py` và hai secrets Telegram hiện có; không thay đổi workflow giá vàng 3 phiên hoặc bot tin đỏ USD.
+Workflow [`.github/workflows/hourly-gold-price.yml`](.github/workflows/hourly-gold-price.yml) chạy `check_gold.py`:
 
-- Lịch: `1 0-16 * * 1-5` (UTC) = 07:01, 08:01, ... 23:01 (giờ Việt Nam).
-- Nhãn Telegram tự động theo giờ Việt Nam: **Phiên Á** (07:00–13:59), **Phiên Âu** (14:00–18:59), **Phiên Mỹ** (19:00–23:59).
-- Chạy thủ công: chọn workflow **XAU/USD Hourly Gold Price Alert** trong tab Actions. Mặc định `dry_run=true` để xem nội dung log mà không gửi tin; bỏ chọn để gửi Telegram thật.
-- Lưu ý: lịch cũ 3 phiên vẫn giữ nguyên (07:00, 14:00, 20:00), nên sẽ có thêm bản tin theo lịch cũ và bản tin theo giờ sau đó 1 phút ở các mốc này.
-- GitHub Actions có thể chạy cron trễ vài phút; mốc 07:01 là thời điểm lên lịch, không phải cam kết Telegram nhận đúng từng giây.
+- **Lịch GitHub Actions mặc định:** `17 0-16 * * 1-5` (UTC) = `07:17, 08:17, ..., 23:17` giờ Việt Nam, Thứ 2 – Thứ 6 *(đặt ở phút 17 để tránh cao điểm `:00/:01`)*.
+- **Chạy thủ công:** Tab **Actions** → **XAU/USD Hourly Gold Price Alert** → **Run workflow**. Mặc định `dry_run=true` để xem log; bỏ tick để gửi Telegram thật.
+
+> **Quan trọng (vì sao GitHub Actions hay bỏ sót giờ):** Lịch `schedule` của GitHub Actions chỉ là *best-effort* — trên repo này đã thực tế bị trễ **4–6 tiếng** và rớt nhiều khung giờ liên tiếp. Nếu muốn **đúng giờ từng tiếng (`07:00, 08:00, ..., 23:00` VN)**, nên kích hoạt qua **cron-job.org (miễn phí)** gọi `workflow_dispatch` của GitHub:
+>
+> 1. Tạo GitHub Fine-grained Token (chỉ cấp cho repo `usd-red-news-bot`, quyền **Actions: Read and write**).
+> 2. Trên `cron-job.org`, tạo job mới theo múi giờ **`Asia/Ho_Chi_Minh`**, Thứ 2–6, mỗi giờ `07:00–23:00`:
+>    - **Method:** `POST`
+>    - **URL:** `https://api.github.com/repos/tannguyen079/usd-red-news-bot/actions/workflows/hourly-gold-price.yml/dispatches`
+>    - **Headers:**
+>      - `Accept: application/vnd.github+json`
+>      - `Authorization: Bearer <GITHUB_TOKEN>`
+>      - `Content-Type: application/json`
+>    - **Body:** `{"ref":"main","inputs":{"dry_run":false}}`
+> 3. Khi đã dùng `cron-job.org`, nên xoá/tắt khối `schedule:` trong `.github/workflows/hourly-gold-price.yml` để tránh bị gửi trùng khi GitHub xả job cũ.
+> *(Tương tự có thể tạo 1 job lúc `07:00` VN gọi `daily-usd-alert.yml/dispatches` với body `{"ref":"main","inputs":{"dry_run":false}}` để tin đỏ USD luôn về đúng `07:00`.)*
 

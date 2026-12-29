@@ -2,8 +2,9 @@ name: XAU/USD Hourly Gold Price Alert
 
 on:
   schedule:
-    # 00:01–16:01 UTC = 07:01–23:01 giờ Việt Nam (UTC+7), Thứ Hai–Thứ Sáu.
-    - cron: '1 0-16 * * 1-5'
+    # Đặt ở phút 17 để tránh cao điểm :00/:01 toàn cầu trên GitHub Actions.
+    # 00:17–16:17 UTC = 07:17–23:17 giờ Việt Nam (UTC+7), Thứ Hai–Thứ Sáu.
+    - cron: '17 0-16 * * 1-5'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -11,6 +12,10 @@ on:
         required: false
         default: true
         type: boolean
+
+concurrency:
+  group: hourly-gold-price
+  cancel-in-progress: false
 
 jobs:
   hourly-price-update:
@@ -29,6 +34,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ONLY_ACTIVE_HOURS: ${{ github.event_name == 'schedule' && 'true' || 'false' }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dry_run }}" = "true" ]; then
             python3 check_gold.py --dry-run
