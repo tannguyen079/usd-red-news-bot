@@ -1,0 +1,13 @@
+name = "usd-gold-telegram-alert"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[triggers]
+# 00:00–16:00 UTC = 07:00–23:00 giờ Việt Nam (UTC+7), Thứ Hai–Thứ Sáu.
+# - Mỗi giờ 07:00–23:00 VN: gửi giá vàng XAU/USD.
+# - Đúng 07:00 VN (00:00 UTC): kiểm tra thêm tin đỏ USD cho 24 giờ tới.
+crons = ["0 0-16 * * 1-5"]
+
+[vars]
+EXCLUDE_KEYWORDS = "Crude Oil"
+LOOKAHEAD_HOURS = "24"

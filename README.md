@@ -88,3 +88,9 @@ Workflow [`.github/workflows/hourly-gold-price.yml`](.github/workflows/hourly-go
 > 3. Khi đã dùng `cron-job.org`, nên xoá/tắt khối `schedule:` trong `.github/workflows/hourly-gold-price.yml` để tránh bị gửi trùng khi GitHub xả job cũ.
 > *(Tương tự có thể tạo 1 job lúc `07:00` VN gọi `daily-usd-alert.yml/dispatches` với body `{"ref":"main","inputs":{"dry_run":false}}` để tin đỏ USD luôn về đúng `07:00`.)*
 
+---
+
+## Phương án tối ưu nhất: Cloudflare Workers (khuyên dùng)
+
+Xem hướng dẫn tại [`cloudflare-worker/README.md`](cloudflare-worker/README.md) để gộp cả **báo giá vàng XAU/USD mỗi giờ (`07:00–23:00` VN)** và **tin đỏ USD (`07:00` VN)** vào 1 Cloudflare Worker miễn phí — **đúng từng phút, không trễ, không bị GitHub tạm dừng sau 60 ngày**.
+
