@@ -2,8 +2,9 @@
 
 Tự động gửi thông báo qua Telegram **Thứ 2 – Thứ 6 (giờ Việt Nam, UTC+7)** hoàn toàn miễn phí trên **Google Apps Script**:
 
-- **Cảnh báo tin đỏ USD (`07:00` sáng VN):** Kiểm tra lịch kinh tế 24 giờ tiếp theo (`07:00` sáng hôm nay → `07:00` sáng hôm sau, để không bỏ sót các tin Fed lúc `02:00` sáng).
+- **Cảnh báo tin đỏ USD (`07:00` sáng VN & nhắc trước 30 phút):** Kiểm tra lịch kinh tế 24 giờ tiếp theo (`07:00` sáng hôm nay → `07:00` sáng hôm sau, để không bỏ sót các tin Fed lúc `02:00` sáng).
   - Nếu **có tin đỏ**: liệt kê chi tiết thời gian VN, dự báo, kỳ trước (đã lọc bỏ tin dầu thô `Crude Oil` và tự nâng cấp các tin **FOMC / Fed / NFP / CPI / Core PCE / GDP / ISM** lên tin đỏ).
+  - **Nhắc trước 30 phút:** Trước mỗi tin đỏ có giờ cố định khoảng 30 phút (kể cả tin lúc `02:00` sáng), tự động gửi thông báo ngắn gọn **`Còn 30 phút nữa có tin đỏ`** kèm giờ và tên sự kiện.
   - Nếu **không có tin đỏ**: vẫn gửi thông báo **`Ngày hôm nay không có tin đỏ USD`**.
   - Nguồn dữ liệu chính: `biquote.io` (dự phòng tự động: `showmytrades.com`).
 - **Báo giá vàng XAU/USD (mỗi 30 phút, `07:00–23:59` VN):** Gửi đều đặn quanh mốc `:00` và `:30` mỗi giờ (ví dụ `07:01`, `07:30`, `08:01`, `08:30`, ..., `23:30`).
