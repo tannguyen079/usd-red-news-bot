@@ -12,6 +12,7 @@
  */
 
 var VN_TZ = "Asia/Ho_Chi_Minh";
+var TRADINGVIEW_SCAN_URL = "https://scanner.tradingview.com/cfd/scan";
 var GOLD_API_URL = "https://api.gold-api.com/price/XAU";
 var CURRENCY_API_FALLBACK_URL =
   "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/xau.json";
@@ -207,19 +208,35 @@ function formatVnDateTime_(date) {
   return hhmm + " · " + getWeekdayVi_(date) + ", " + dmy;
 }
 
-function fetchJsonWithRetry_(url, retries) {
+function formatGoldTimeLine_(date) {
+  var hhmm = Utilities.formatDate(date, VN_TZ, "HH:mm");
+  var dayShort = Utilities.formatDate(date, VN_TZ, "E");
+  var dmy = Utilities.formatDate(date, VN_TZ, "dd/MM/yyyy");
+  return hhmm + "  ·  " + dayShort + ", " + dmy;
+}
+
+function fetchJsonWithRetry_(url, retries, options) {
   var maxRetries = retries === undefined ? 2 : retries;
+  var opts = options || {};
+  var fetchParams = {
+    method: opts.method || "get",
+    muteHttpExceptions: true,
+    headers: opts.headers || {
+      "User-Agent": "xauusd-usd-alert-gas/1.0",
+      Accept: "application/json",
+    },
+  };
+  if (opts.contentType) {
+    fetchParams.contentType = opts.contentType;
+  }
+  if (opts.payload !== undefined) {
+    fetchParams.payload = opts.payload;
+  }
+
   var lastErr = null;
   for (var attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      var resp = UrlFetchApp.fetch(url, {
-        method: "get",
-        muteHttpExceptions: true,
-        headers: {
-          "User-Agent": "xauusd-usd-alert-gas/1.0",
-          Accept: "application/json",
-        },
-      });
+      var resp = UrlFetchApp.fetch(url, fetchParams);
       var code = resp.getResponseCode();
       if (code < 200 || code >= 300) {
         throw new Error("HTTP " + code + " from " + url);
@@ -278,6 +295,60 @@ function inferSessionLabel_(date) {
   return "Ngoài khung phiên";
 }
 
+function fetchGoldFromTradingView_(nowDate) {
+  var tickers = ["OANDA:XAUUSD", "TVC:GOLD", "FX_IDC:XAUUSD"];
+  var payload = {
+    symbols: { tickers: tickers },
+    columns: ["name", "close", "change", "change_abs", "time"],
+  };
+  var data = fetchJsonWithRetry_(TRADINGVIEW_SCAN_URL, 2, {
+    method: "post",
+    contentType: "application/json",
+    payload: JSON.stringify(payload),
+  });
+
+  var rows = data && Array.isArray(data.data) ? data.data : [];
+  var bySymbol = {};
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i] && rows[i].s && Array.isArray(rows[i].d)) {
+      bySymbol[rows[i].s] = rows[i].d;
+    }
+  }
+
+  for (var j = 0; j < tickers.length; j++) {
+    var ticker = tickers[j];
+    var cols = bySymbol[ticker];
+    if (!cols) continue;
+
+    var price = Number(cols[1]);
+    if (!isFinite(price) || price <= 0) continue;
+
+    var changePct = cols[2] !== null && cols[2] !== undefined ? Number(cols[2]) : null;
+    var changeAbs = cols[3] !== null && cols[3] !== undefined ? Number(cols[3]) : null;
+    var barTime = cols[4] !== null && cols[4] !== undefined ? Number(cols[4]) : null;
+
+    if (changeAbs !== null && !isFinite(changeAbs)) changeAbs = null;
+    if (changePct !== null && !isFinite(changePct)) changePct = null;
+
+    var prevClose = changeAbs !== null ? price - changeAbs : null;
+    if (changePct === null && changeAbs !== null && prevClose > 0) {
+      changePct = (changeAbs / prevClose) * 100;
+    }
+
+    return {
+      price: price,
+      changeAbs: changeAbs,
+      changePct: changePct,
+      prevClose: prevClose !== null && isFinite(prevClose) && prevClose > 0 ? prevClose : null,
+      barTime: barTime !== null && isFinite(barTime) && barTime > 0 ? barTime : null,
+      updatedLabel: formatGoldTimeLine_(nowDate || new Date()),
+      source: "tradingview (" + ticker + ")",
+    };
+  }
+
+  throw new Error("No valid XAU/USD quote in TradingView response");
+}
+
 function fetchGoldFromGoldApi_() {
   var data = fetchJsonWithRetry_(GOLD_API_URL, 2);
   var price = Number(data && data.price);
@@ -287,7 +358,11 @@ function fetchGoldFromGoldApi_() {
   var updated = data.updatedAt ? new Date(data.updatedAt) : new Date();
   return {
     price: price,
-    updatedLabel: formatVnDateTime_(updated) + " (giờ VN)",
+    changeAbs: null,
+    changePct: null,
+    prevClose: null,
+    barTime: null,
+    updatedLabel: formatGoldTimeLine_(updated),
     source: "gold-api.com",
   };
 }
@@ -302,31 +377,96 @@ function fetchGoldFromCurrencyApi_() {
   var updatedLabel;
   if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
     var parts = rawDate.split("-");
-    updatedLabel = "Ngày " + parts[2] + "/" + parts[1] + "/" + parts[0] + " (nguồn dự phòng)";
+    updatedLabel = parts[2] + "/" + parts[1] + "/" + parts[0] + " (fallback)";
   } else {
-    updatedLabel = formatVnDateTime_(new Date()) + " (giờ VN, nguồn dự phòng)";
+    updatedLabel = formatGoldTimeLine_(new Date()) + " (fallback)";
   }
   return {
     price: price,
+    changeAbs: null,
+    changePct: null,
+    prevClose: null,
+    barTime: null,
     updatedLabel: updatedLabel,
     source: "currency-api (jsDelivr)",
   };
 }
 
-function formatUsdPrice_(value) {
-  var parts = value.toFixed(2).split(".");
-  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return "$" + parts.join(".");
+function saveGoldDailyRef_(prevClose, barTime, nowDate) {
+  if (!isFinite(prevClose) || prevClose <= 0) return;
+  var props = PropertiesService.getScriptProperties();
+  props.setProperty(
+    "GOLD_DAILY_REF",
+    JSON.stringify({
+      prevClose: prevClose,
+      barTime: barTime || null,
+      savedAtMs: (nowDate || new Date()).getTime(),
+    })
+  );
+}
+
+function applyCachedGoldDailyChange_(quote, nowDate) {
+  if (quote.changeAbs !== null && quote.changeAbs !== undefined) return;
+  var props = PropertiesService.getScriptProperties();
+  var raw = props.getProperty("GOLD_DAILY_REF");
+  if (!raw) return;
+
+  try {
+    var ref = JSON.parse(raw);
+    var nowMs = (nowDate || new Date()).getTime();
+    var maxAgeMs = 24 * 3600000;
+    if (!ref || !isFinite(ref.prevClose) || ref.prevClose <= 0) return;
+    if (!isFinite(ref.savedAtMs) || nowMs - ref.savedAtMs >= maxAgeMs || nowMs < ref.savedAtMs) return;
+    if (ref.barTime && isFinite(ref.barTime) && nowMs / 1000 - ref.barTime >= 24 * 3600) return;
+
+    quote.changeAbs = quote.price - ref.prevClose;
+    quote.changePct = (quote.changeAbs / ref.prevClose) * 100;
+  } catch (err) {
+    // Ignore malformed cached reference
+  }
+}
+
+function formatGoldPriceValue_(value) {
+  return Number(value).toFixed(2);
+}
+
+function formatGoldChangeParts_(changeAbs, changePct) {
+  if (changeAbs === null || changeAbs === undefined || !isFinite(changeAbs)) {
+    return null;
+  }
+  var roundedUsd = Math.round(changeAbs * 100) / 100;
+  if (roundedUsd === 0) roundedUsd = 0;
+  var sign = roundedUsd > 0 ? "+" : roundedUsd < 0 ? "-" : "";
+  var absNum = String(Number(Math.abs(roundedUsd).toFixed(2)));
+  var usdText = sign + absNum;
+
+  var pctText = null;
+  if (changePct !== null && changePct !== undefined && isFinite(changePct)) {
+    var roundedPct = Math.round(changePct * 100) / 100;
+    if (roundedPct === 0) roundedPct = 0;
+    var pctSign = roundedPct > 0 ? "+" : roundedPct < 0 ? "-" : "";
+    pctText = "(" + pctSign + Math.abs(roundedPct).toFixed(2) + "%)";
+  }
+  return { usdText: usdText, pctText: pctText };
 }
 
 function runGoldPriceCheck_(dryRun, nowDate) {
+  var now = nowDate || new Date();
   var quote = null;
   var errors = [];
 
   try {
-    quote = fetchGoldFromGoldApi_();
+    quote = fetchGoldFromTradingView_(now);
   } catch (err) {
-    errors.push("gold-api.com: " + err.message);
+    errors.push("tradingview: " + err.message);
+  }
+
+  if (!quote) {
+    try {
+      quote = fetchGoldFromGoldApi_();
+    } catch (err) {
+      errors.push("gold-api.com: " + err.message);
+    }
   }
 
   if (!quote) {
@@ -341,18 +481,40 @@ function runGoldPriceCheck_(dryRun, nowDate) {
     throw new Error("All gold sources failed: " + errors.join(" | "));
   }
 
-  var sessionLabel = inferSessionLabel_(nowDate || new Date());
+  if (quote.prevClose !== null && !dryRun) {
+    saveGoldDailyRef_(quote.prevClose, quote.barTime, now);
+  }
+  applyCachedGoldDailyChange_(quote, now);
+
+  var sessionLabel = inferSessionLabel_(now);
+  var changeParts = formatGoldChangeParts_(quote.changeAbs, quote.changePct);
+  var lineParts = ["XAUUSD: <b>" + escapeHtml_(formatGoldPriceValue_(quote.price)) + "</b>"];
+  if (changeParts) {
+    lineParts.push("<b>" + escapeHtml_(changeParts.usdText) + "</b>");
+    if (changeParts.pctText) {
+      lineParts.push("<b>" + escapeHtml_(changeParts.pctText) + "</b>");
+    }
+  }
+  lineParts.push(escapeHtml_(sessionLabel));
+
   var message = [
-    "🥇 <b>GIÁ VÀNG XAU/USD · " + escapeHtml_(sessionLabel) + "</b>",
-    "💵 Giá giao ngay: <b>" + formatUsdPrice_(quote.price) + " / oz</b>",
-    "⏰ Cập nhật: <code>" + escapeHtml_(quote.updatedLabel) + "</code>",
+    lineParts.join("  ·  "),
+    "<code>Time: " + escapeHtml_(quote.updatedLabel) + "</code>",
   ].join("\n");
 
   if (!dryRun) {
     sendTelegramMessage_(message);
   }
 
-  return { source: quote.source, price: quote.price, session: sessionLabel, sent: !dryRun, message: message };
+  return {
+    source: quote.source,
+    price: quote.price,
+    changeAbs: quote.changeAbs,
+    changePct: quote.changePct,
+    session: sessionLabel,
+    sent: !dryRun,
+    message: message,
+  };
 }
 
 // =============================================================================
