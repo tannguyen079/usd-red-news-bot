@@ -1,6 +1,6 @@
 /**
- * Google Apps Script: Báo giá vàng XAU/USD mỗi giờ (07:00–23:00 VN) + Tin đỏ USD (07:00 VN)
- * Chạy 100% miễn phí trên máy chủ Google — không cần Cloudflare, không phụ thuộc cron GitHub Actions.
+ * Google Apps Script: Báo giá vàng XAU/USD mỗi 30 phút (07:00–23:59 VN) + Tin đỏ USD (07:00 VN)
+ * Chạy 100% miễn phí trên máy chủ Google — không phụ thuộc cron GitHub Actions.
  *
  * Cài đặt nhanh:
  * 1. Vào Project Settings -> Script Properties, thêm 2 biến:
@@ -8,7 +8,7 @@
  *      - TELEGRAM_CHAT_ID
  *    (Tuỳ chọn: EXCLUDE_KEYWORDS = "Crude Oil", LOOKAHEAD_HOURS = "24")
  * 2. Chọn hàm testDryRun() -> Run để kiểm tra (không gửi Telegram).
- * 3. Chọn hàm setupTriggers() -> Run để tự tạo lịch chạy T2–T6 (07:00–23:00 giờ VN).
+ * 3. Chọn hàm setupTriggers() -> Run để tự tạo lịch chạy T2–T6 (07:00–23:59 giờ VN).
  */
 
 var VN_TZ = "Asia/Ho_Chi_Minh";
@@ -48,49 +48,62 @@ var ALWAYS_HIGH_KEYWORDS = [
 // =============================================================================
 
 /**
- * Chạy tự động theo lịch (17 trigger mỗi ngày lúc 07:00–23:00 giờ VN).
- * Tự bỏ qua Thứ 7 / Chủ Nhật và chống gửi trùng trong cùng giờ / cùng ngày.
+ * Chạy tự động theo lịch (mỗi 5 phút) và chống gửi trùng theo khung 30 phút / theo ngày.
+ * - Giá vàng XAU/USD: gửi mỗi 30 phút từ 07:00 đến 23:59 giờ VN (Thứ 2 – Thứ 6).
+ * - Tin đỏ USD: gửi 1 lần mỗi sáng lúc 07:00 giờ VN (kể cả khi không có tin đỏ).
  */
 function runScheduled() {
-  var now = new Date();
-  var dayShort = Utilities.formatDate(now, VN_TZ, "E"); // Mon..Sun
-  var hourVn = Number(Utilities.formatDate(now, VN_TZ, "H"));
-  var dateKey = Utilities.formatDate(now, VN_TZ, "yyyy-MM-dd");
-  var hourKey = dateKey + "-" + String(hourVn).padStart(2, "0");
-
-  if (dayShort === "Sat" || dayShort === "Sun") {
-    Logger.log("Weekend (" + dateKey + "), skipping.");
-    return;
-  }
-  if (hourVn < 7 || hourVn > 23) {
-    Logger.log("Outside 07:00-23:59 VN (" + hourVn + "h), skipping.");
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) {
+    Logger.log("Another scheduled execution is already running, skipping.");
     return;
   }
 
-  var props = PropertiesService.getScriptProperties();
+  try {
+    var now = new Date();
+    var dayShort = Utilities.formatDate(now, VN_TZ, "E"); // Mon..Sun
+    var hourVn = Number(Utilities.formatDate(now, VN_TZ, "H"));
+    var minuteVn = Number(Utilities.formatDate(now, VN_TZ, "m"));
+    var dateKey = Utilities.formatDate(now, VN_TZ, "yyyy-MM-dd");
+    var slotMinute = minuteVn < 30 ? "00" : "30";
+    var goldSlotKey = dateKey + "-" + String(hourVn).padStart(2, "0") + "-" + slotMinute;
 
-  // 1. Báo giá vàng mỗi giờ (chống gửi trùng cùng khung giờ)
-  if (props.getProperty("LAST_GOLD_HOUR") !== hourKey) {
-    try {
-      var goldResult = runGoldPriceCheck_(false, now);
-      props.setProperty("LAST_GOLD_HOUR", hourKey);
-      Logger.log("Gold OK: " + JSON.stringify(goldResult));
-    } catch (err) {
-      Logger.log("Gold ERROR: " + err);
+    if (dayShort === "Sat" || dayShort === "Sun") {
+      Logger.log("Weekend (" + dateKey + "), skipping.");
+      return;
     }
-  } else {
-    Logger.log("Gold already sent for " + hourKey + ", skipping duplicate.");
-  }
+    if (hourVn < 7 || hourVn > 23) {
+      Logger.log("Outside 07:00-23:59 VN (" + hourVn + "h), skipping.");
+      return;
+    }
 
-  // 2. Kiểm tra tin đỏ USD đúng 1 lần mỗi sáng ở khung 07:00 VN
-  if (hourVn === 7 && props.getProperty("LAST_USD_NEWS_DATE") !== dateKey) {
-    try {
-      var newsResult = runUsdNewsCheck_(false, null, now);
-      props.setProperty("LAST_USD_NEWS_DATE", dateKey);
-      Logger.log("USD News OK: " + JSON.stringify(newsResult));
-    } catch (err) {
-      Logger.log("USD News ERROR: " + err);
+    var props = PropertiesService.getScriptProperties();
+
+    // 1. Báo giá vàng mỗi 30 phút (chống gửi trùng cùng khung :00 hoặc :30)
+    if (props.getProperty("LAST_GOLD_SLOT") !== goldSlotKey) {
+      try {
+        var goldResult = runGoldPriceCheck_(false, now);
+        props.setProperty("LAST_GOLD_SLOT", goldSlotKey);
+        Logger.log("Gold OK (" + goldSlotKey + "): " + JSON.stringify(goldResult));
+      } catch (err) {
+        Logger.log("Gold ERROR: " + err);
+      }
+    } else {
+      Logger.log("Gold already sent for slot " + goldSlotKey + ", skipping duplicate.");
     }
+
+    // 2. Kiểm tra tin đỏ USD đúng 1 lần mỗi sáng ở khung 07:00 VN
+    if (hourVn === 7 && props.getProperty("LAST_USD_NEWS_DATE") !== dateKey) {
+      try {
+        var newsResult = runUsdNewsCheck_(false, null, now);
+        props.setProperty("LAST_USD_NEWS_DATE", dateKey);
+        Logger.log("USD News OK: " + JSON.stringify(newsResult));
+      } catch (err) {
+        Logger.log("USD News ERROR: " + err);
+      }
+    }
+  } finally {
+    lock.releaseLock();
   }
 }
 
@@ -102,7 +115,10 @@ function testDryRun() {
   Logger.log("=== GOLD PREVIEW ===\n" + gold.message);
 
   var news = runUsdNewsCheck_(true, "2026-12-30", new Date());
-  Logger.log("=== USD NEWS PREVIEW (2026-12-30) ===\n" + (news.message || "(không có tin đỏ)"));
+  Logger.log("=== USD NEWS PREVIEW (2026-12-30) ===\n" + news.message);
+
+  var noNews = runUsdNewsCheck_(true, "2026-12-27", new Date());
+  Logger.log("=== USD NEWS PREVIEW (2026-12-27 - NO RED NEWS) ===\n" + noNews.message);
 }
 
 /**
@@ -114,7 +130,17 @@ function testSendGoldNow() {
 }
 
 /**
- * Cài đặt lại toàn bộ Trigger tự động 07:00–23:00 giờ VN (chạy 1 lần duy nhất).
+ * Gửi thử ngay thông báo tin đỏ USD hôm nay về Telegram (kể cả khi không có tin đỏ).
+ */
+function testSendUsdNewsNow() {
+  var news = runUsdNewsCheck_(false, null, new Date());
+  Logger.log("Sent USD news test: " + JSON.stringify(news));
+}
+
+/**
+ * Cài đặt lại Trigger tự động (chạy 1 lần duy nhất sau khi cập nhật code).
+ * Dùng 1 trigger chạy mỗi 5 phút (vì Apps Script giới hạn tối đa 20 trigger/script)
+ * kết hợp chống gửi trùng để gửi đều mỗi 30 phút (07:00–23:59 giờ VN).
  */
 function setupTriggers() {
   var existing = ScriptApp.getProjectTriggers();
@@ -124,16 +150,11 @@ function setupTriggers() {
     }
   }
 
-  for (var h = 7; h <= 23; h++) {
-    ScriptApp.newTrigger("runScheduled")
-      .timeBased()
-      .everyDays(1)
-      .atHour(h)
-      .nearMinute(0)
-      .inTimezone(VN_TZ)
-      .create();
-  }
-  Logger.log("Created 17 hourly triggers (07:00–23:00 Asia/Ho_Chi_Minh).");
+  ScriptApp.newTrigger("runScheduled")
+    .timeBased()
+    .everyMinutes(5)
+    .create();
+  Logger.log("Created 5-minute trigger for 30-minute gold alerts (07:00–23:59 VN) and 07:00 USD news.");
 }
 
 /**
@@ -483,17 +504,27 @@ function runUsdNewsCheck_(dryRun, testDateStr, nowDate) {
       return a.timeUtc.getTime() - b.timeUtc.getTime() || a.title.localeCompare(b.title);
     });
 
+  var windowLine =
+    "🗓 Khung theo dõi: <code>" +
+    Utilities.formatDate(startUtc, VN_TZ, "HH:mm dd/MM") +
+    "</code> → <code>" +
+    Utilities.formatDate(endUtc, VN_TZ, "HH:mm dd/MM/yyyy") +
+    "</code> (giờ VN)";
+
   if (selected.length === 0) {
-    return { source: sourceUsed, count: 0, sent: false, message: null };
+    var noNewsMessage = [
+      "🟢 <b>Ngày hôm nay không có tin đỏ USD</b>",
+      windowLine,
+    ].join("\n");
+    if (!dryRun) {
+      sendTelegramMessage_(noNewsMessage);
+    }
+    return { source: sourceUsed, count: 0, sent: !dryRun, message: noNewsMessage };
   }
 
   var lines = [
     "🔴 <b>CẢNH BÁO TIN ĐỎ USD (" + selected.length + " sự kiện)</b>",
-    "🗓 Khung theo dõi: <code>" +
-      Utilities.formatDate(startUtc, VN_TZ, "HH:mm dd/MM") +
-      "</code> → <code>" +
-      Utilities.formatDate(endUtc, VN_TZ, "HH:mm dd/MM/yyyy") +
-      "</code> (giờ VN)",
+    windowLine,
     "",
   ];
 

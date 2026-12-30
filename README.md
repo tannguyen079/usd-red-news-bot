@@ -90,8 +90,7 @@ Workflow [`.github/workflows/hourly-gold-price.yml`](.github/workflows/hourly-go
 
 ---
 
-## Phương án tối ưu nhất: Cloudflare Workers hoặc Google Apps Script
+## Phương án chạy tự động chính: Google Apps Script
 
-- **Cloudflare Workers:** Xem [`cloudflare-worker/README.md`](cloudflare-worker/README.md) — chuẩn từng phút, miễn phí, không bị GitHub tạm dừng sau 60 ngày.
-- **Google Apps Script (nếu không vào được Cloudflare):** Xem [`google-apps-script/README.md`](google-apps-script/README.md) — chạy thẳng trên tài khoản Google/Gmail sẵn có, miễn phí, ổn định ở Việt Nam, chống gửi trùng theo giờ/ngày.
+- **Google Apps Script:** Xem [`google-apps-script/README.md`](google-apps-script/README.md) — chạy thẳng trên tài khoản Google/Gmail sẵn có, miễn phí, ổn định ở Việt Nam, không bị GitHub tạm dừng sau 60 ngày, báo giá vàng mỗi 30 phút (`07:00–23:59` VN) và báo tin đỏ USD lúc `07:00` sáng (kể cả khi không có tin đỏ).
 
