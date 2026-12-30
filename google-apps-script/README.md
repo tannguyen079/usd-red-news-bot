@@ -4,7 +4,7 @@ Chạy hoàn toàn miễn phí trên máy chủ Google (chỉ cần tài khoản
 
 - **Báo tin đỏ USD (`07:00` sáng VN, T2–T6):** Liệt kê các tin đỏ trong 24 giờ tới; nếu không có sự kiện nào, vẫn gửi thông báo **`Ngày hôm nay không có tin đỏ USD`**.
 - **Nhắc tin đỏ trước 30 phút:** Trước mỗi sự kiện tin đỏ có giờ cố định khoảng 30 phút (kể cả tin lúc `02:00` sáng), tự động gửi thông báo ngắn gọn **`Còn 30 phút nữa có tin đỏ`** kèm giờ VN và tên tin.
-- **Báo giá vàng XAU/USD (mỗi 30 phút, `07:00–23:59` VN, T2–T6):** Tự động gửi ở 2 khung `:00` và `:30` mỗi giờ (ví dụ `07:01`, `07:30`, `08:01`, `08:30`, ..., `23:30`), kèm **chỉ số thay đổi giá trong ngày** (`+/- USD` và `%`).
+- **Báo giá vàng XAU/USD (mỗi 30 phút, `07:00–23:59` VN, T2–T6):** Tự động gửi ở 2 khung `:00` và `:30` mỗi giờ (ví dụ `07:01`, `07:30`, `08:01`, `08:30`, ..., `23:30`), kèm **chỉ số thay đổi giá trong ngày** (`+/-` và `%`) và **giá thấp/cao trong ngày** (`L` / `H`).
 
 ---
 
