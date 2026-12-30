@@ -7,9 +7,9 @@ Tự động gửi thông báo qua Telegram **Thứ 2 – Thứ 6 (giờ Việt 
   - **Nhắc trước 30 phút:** Trước mỗi tin đỏ có giờ cố định khoảng 30 phút (kể cả tin lúc `02:00` sáng), tự động gửi thông báo ngắn gọn **`Còn 30 phút nữa có tin đỏ`** kèm giờ và tên sự kiện.
   - Nếu **không có tin đỏ**: vẫn gửi thông báo **`Ngày hôm nay không có tin đỏ USD`**.
   - Nguồn dữ liệu chính: `biquote.io` (dự phòng tự động: `showmytrades.com`).
-- **Báo giá vàng XAU/USD (mỗi 30 phút, `07:00–23:59` VN):** Gửi đều đặn quanh mốc `:00` và `:30` mỗi giờ (ví dụ `07:01`, `07:30`, `08:01`, `08:30`, ..., `23:30`).
+- **Báo giá vàng XAU/USD (mỗi 30 phút, `07:00–23:59` VN):** Gửi đều đặn quanh mốc `:00` và `:30` mỗi giờ (ví dụ `07:01`, `07:30`, `08:01`, `08:30`, ..., `23:30`), kèm **chỉ số thay đổi giá trong ngày** (`+/- USD` và `%`).
   - Tự động gắn nhãn theo giờ VN: **Phiên Á** (`07:00–13:59`), **Phiên Âu** (`14:00–18:59`), **Phiên Mỹ** (`19:00–23:59`).
-  - Nguồn giá chính: `api.gold-api.com/price/XAU` (dự phòng tự động: `fawazahmed0/currency-api` qua jsDelivr).
+  - Nguồn giá chính: `TradingView` (`OANDA:XAUUSD` / `TVC:GOLD` / `FX_IDC:XAUUSD`) — dự phòng tự động: `api.gold-api.com/price/XAU` và `fawazahmed0/currency-api` qua jsDelivr.
 
 ---
 
