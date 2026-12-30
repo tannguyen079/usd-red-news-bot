@@ -299,7 +299,7 @@ function fetchGoldFromTradingView_(nowDate) {
   var tickers = ["OANDA:XAUUSD", "TVC:GOLD", "FX_IDC:XAUUSD"];
   var payload = {
     symbols: { tickers: tickers },
-    columns: ["name", "close", "change", "change_abs", "time"],
+    columns: ["name", "close", "change", "change_abs", "low", "high", "time"],
   };
   var data = fetchJsonWithRetry_(TRADINGVIEW_SCAN_URL, 2, {
     method: "post",
@@ -325,10 +325,14 @@ function fetchGoldFromTradingView_(nowDate) {
 
     var changePct = cols[2] !== null && cols[2] !== undefined ? Number(cols[2]) : null;
     var changeAbs = cols[3] !== null && cols[3] !== undefined ? Number(cols[3]) : null;
-    var barTime = cols[4] !== null && cols[4] !== undefined ? Number(cols[4]) : null;
+    var low = cols[4] !== null && cols[4] !== undefined ? Number(cols[4]) : null;
+    var high = cols[5] !== null && cols[5] !== undefined ? Number(cols[5]) : null;
+    var barTime = cols[6] !== null && cols[6] !== undefined ? Number(cols[6]) : null;
 
     if (changeAbs !== null && !isFinite(changeAbs)) changeAbs = null;
     if (changePct !== null && !isFinite(changePct)) changePct = null;
+    if (low !== null && (!isFinite(low) || low <= 0)) low = null;
+    if (high !== null && (!isFinite(high) || high <= 0)) high = null;
 
     var prevClose = changeAbs !== null ? price - changeAbs : null;
     if (changePct === null && changeAbs !== null && prevClose > 0) {
@@ -339,6 +343,8 @@ function fetchGoldFromTradingView_(nowDate) {
       price: price,
       changeAbs: changeAbs,
       changePct: changePct,
+      low: low,
+      high: high,
       prevClose: prevClose !== null && isFinite(prevClose) && prevClose > 0 ? prevClose : null,
       barTime: barTime !== null && isFinite(barTime) && barTime > 0 ? barTime : null,
       updatedLabel: formatGoldTimeLine_(nowDate || new Date()),
@@ -360,6 +366,8 @@ function fetchGoldFromGoldApi_() {
     price: price,
     changeAbs: null,
     changePct: null,
+    low: null,
+    high: null,
     prevClose: null,
     barTime: null,
     updatedLabel: formatGoldTimeLine_(updated),
@@ -385,6 +393,8 @@ function fetchGoldFromCurrencyApi_() {
     price: price,
     changeAbs: null,
     changePct: null,
+    low: null,
+    high: null,
     prevClose: null,
     barTime: null,
     updatedLabel: updatedLabel,
@@ -392,7 +402,7 @@ function fetchGoldFromCurrencyApi_() {
   };
 }
 
-function saveGoldDailyRef_(prevClose, barTime, nowDate) {
+function saveGoldDailyRef_(prevClose, barTime, low, high, nowDate) {
   if (!isFinite(prevClose) || prevClose <= 0) return;
   var props = PropertiesService.getScriptProperties();
   props.setProperty(
@@ -400,13 +410,18 @@ function saveGoldDailyRef_(prevClose, barTime, nowDate) {
     JSON.stringify({
       prevClose: prevClose,
       barTime: barTime || null,
+      low: low !== null && isFinite(low) && low > 0 ? low : null,
+      high: high !== null && isFinite(high) && high > 0 ? high : null,
       savedAtMs: (nowDate || new Date()).getTime(),
     })
   );
 }
 
-function applyCachedGoldDailyChange_(quote, nowDate) {
-  if (quote.changeAbs !== null && quote.changeAbs !== undefined) return;
+function applyCachedGoldDailyStats_(quote, nowDate, dryRun) {
+  var needsChange = quote.changeAbs === null || quote.changeAbs === undefined;
+  var needsRange = quote.low === null || quote.high === null;
+  if (!needsChange && !needsRange) return;
+
   var props = PropertiesService.getScriptProperties();
   var raw = props.getProperty("GOLD_DAILY_REF");
   if (!raw) return;
@@ -419,8 +434,29 @@ function applyCachedGoldDailyChange_(quote, nowDate) {
     if (!isFinite(ref.savedAtMs) || nowMs - ref.savedAtMs >= maxAgeMs || nowMs < ref.savedAtMs) return;
     if (ref.barTime && isFinite(ref.barTime) && nowMs / 1000 - ref.barTime >= 24 * 3600) return;
 
-    quote.changeAbs = quote.price - ref.prevClose;
-    quote.changePct = (quote.changeAbs / ref.prevClose) * 100;
+    if (needsChange) {
+      quote.changeAbs = quote.price - ref.prevClose;
+      quote.changePct = (quote.changeAbs / ref.prevClose) * 100;
+    }
+
+    var rangeUpdated = false;
+    if (quote.low === null && ref.low !== null && isFinite(ref.low) && ref.low > 0) {
+      quote.low = Math.min(ref.low, quote.price);
+      if (quote.low < ref.low) {
+        ref.low = quote.low;
+        rangeUpdated = true;
+      }
+    }
+    if (quote.high === null && ref.high !== null && isFinite(ref.high) && ref.high > 0) {
+      quote.high = Math.max(ref.high, quote.price);
+      if (quote.high > ref.high) {
+        ref.high = quote.high;
+        rangeUpdated = true;
+      }
+    }
+    if (rangeUpdated && !dryRun) {
+      props.setProperty("GOLD_DAILY_REF", JSON.stringify(ref));
+    }
   } catch (err) {
     // Ignore malformed cached reference
   }
@@ -482,9 +518,9 @@ function runGoldPriceCheck_(dryRun, nowDate) {
   }
 
   if (quote.prevClose !== null && !dryRun) {
-    saveGoldDailyRef_(quote.prevClose, quote.barTime, now);
+    saveGoldDailyRef_(quote.prevClose, quote.barTime, quote.low, quote.high, now);
   }
-  applyCachedGoldDailyChange_(quote, now);
+  applyCachedGoldDailyStats_(quote, now, dryRun);
 
   var sessionLabel = inferSessionLabel_(now);
   var changeParts = formatGoldChangeParts_(quote.changeAbs, quote.changePct);
@@ -497,10 +533,19 @@ function runGoldPriceCheck_(dryRun, nowDate) {
   }
   lineParts.push(escapeHtml_(sessionLabel));
 
-  var message = [
-    lineParts.join("  ·  "),
-    "<code>Time: " + escapeHtml_(quote.updatedLabel) + "</code>",
-  ].join("\n");
+  var messageLines = [lineParts.join("  ·  ")];
+  if (quote.low !== null && isFinite(quote.low) && quote.high !== null && isFinite(quote.high)) {
+    messageLines.push(
+      "L: <b>" +
+        escapeHtml_(formatGoldPriceValue_(quote.low)) +
+        "</b>   H: <b>" +
+        escapeHtml_(formatGoldPriceValue_(quote.high)) +
+        "</b>"
+    );
+  }
+  messageLines.push("<code>Time: " + escapeHtml_(quote.updatedLabel) + "</code>");
+
+  var message = messageLines.join("\n");
 
   if (!dryRun) {
     sendTelegramMessage_(message);
@@ -511,6 +556,8 @@ function runGoldPriceCheck_(dryRun, nowDate) {
     price: quote.price,
     changeAbs: quote.changeAbs,
     changePct: quote.changePct,
+    low: quote.low,
+    high: quote.high,
     session: sessionLabel,
     sent: !dryRun,
     message: message,
