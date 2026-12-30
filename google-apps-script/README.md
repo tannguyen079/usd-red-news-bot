@@ -26,4 +26,3 @@ Chạy hoàn toàn miễn phí trên máy chủ Google (chỉ cần tài khoản
 - **Test gửi tin thật về Telegram:** chạy **`testSendGoldNow`** (gửi giá vàng ngay) hoặc **`testSendUsdNewsNow`** (gửi tin đỏ USD hôm nay ngay).
 - **Tạm dừng / gỡ lịch:** chạy hàm **`removeTriggers`**.
 - **Lưu ý nhỏ:** Apps Script giới hạn tối đa 20 trigger/script, nên bot dùng 1 trigger `everyMinutes(5)` và chốt theo từng khung 30 phút (`:00` và `:30`). Nhờ vậy tin sẽ về đều quanh đầu giờ và nửa giờ (lệch tối đa ~0–4 phút, ví dụ `07:01`, `07:30`, `08:01`, `08:30`) mà không chạm giới hạn trigger.
-- **Sau khi chạy ổn:** Nhắn lại để tắt khối `schedule:` trên GitHub Actions tránh nhận trùng tin.
