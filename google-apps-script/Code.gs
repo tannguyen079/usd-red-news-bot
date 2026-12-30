@@ -1,5 +1,5 @@
 /**
- * Google Apps Script: Báo giá vàng XAU/USD mỗi 30 phút (07:00–23:59 VN) + Tin đỏ USD (07:00 VN)
+ * Google Apps Script: Báo giá vàng XAU/USD mỗi 30 phút (07:00–23:59 VN) + Tin đỏ USD (07:00 VN & nhắc trước 30 phút)
  * Chạy 100% miễn phí trên máy chủ Google — không phụ thuộc cron GitHub Actions.
  *
  * Cài đặt nhanh:
@@ -15,6 +15,7 @@ var VN_TZ = "Asia/Ho_Chi_Minh";
 var GOLD_API_URL = "https://api.gold-api.com/price/XAU";
 var CURRENCY_API_FALLBACK_URL =
   "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/xau.json";
+var PRE_NEWS_WINDOW_MS = 31 * 60 * 1000; // Cửa sổ nhắc trước 30 phút (bù sai số trigger 5 phút)
 
 var WEEKDAYS_VI = {
   Mon: "Thứ Hai",
@@ -50,7 +51,8 @@ var ALWAYS_HIGH_KEYWORDS = [
 /**
  * Chạy tự động theo lịch (mỗi 5 phút) và chống gửi trùng theo khung 30 phút / theo ngày.
  * - Giá vàng XAU/USD: gửi mỗi 30 phút từ 07:00 đến 23:59 giờ VN (Thứ 2 – Thứ 6).
- * - Tin đỏ USD: gửi 1 lần mỗi sáng lúc 07:00 giờ VN (kể cả khi không có tin đỏ).
+ * - Tin đỏ USD: gửi tổng hợp 1 lần mỗi sáng lúc 07:00 giờ VN (kể cả khi không có tin đỏ)
+ *   và gửi thông báo ngắn gọn trước mỗi tin đỏ 30 phút.
  */
 function runScheduled() {
   var lock = LockService.getScriptLock();
@@ -67,40 +69,47 @@ function runScheduled() {
     var dateKey = Utilities.formatDate(now, VN_TZ, "yyyy-MM-dd");
     var slotMinute = minuteVn < 30 ? "00" : "30";
     var goldSlotKey = dateKey + "-" + String(hourVn).padStart(2, "0") + "-" + slotMinute;
-
-    if (dayShort === "Sat" || dayShort === "Sun") {
-      Logger.log("Weekend (" + dateKey + "), skipping.");
-      return;
-    }
-    if (hourVn < 7 || hourVn > 23) {
-      Logger.log("Outside 07:00-23:59 VN (" + hourVn + "h), skipping.");
-      return;
-    }
+    var isWeekday = dayShort !== "Sat" && dayShort !== "Sun";
+    var isActiveHours = isWeekday && hourVn >= 7 && hourVn <= 23;
 
     var props = PropertiesService.getScriptProperties();
 
-    // 1. Báo giá vàng mỗi 30 phút (chống gửi trùng cùng khung :00 hoặc :30)
-    if (props.getProperty("LAST_GOLD_SLOT") !== goldSlotKey) {
-      try {
-        var goldResult = runGoldPriceCheck_(false, now);
-        props.setProperty("LAST_GOLD_SLOT", goldSlotKey);
-        Logger.log("Gold OK (" + goldSlotKey + "): " + JSON.stringify(goldResult));
-      } catch (err) {
-        Logger.log("Gold ERROR: " + err);
+    if (isActiveHours) {
+      // 1. Báo giá vàng mỗi 30 phút (chống gửi trùng cùng khung :00 hoặc :30)
+      if (props.getProperty("LAST_GOLD_SLOT") !== goldSlotKey) {
+        try {
+          var goldResult = runGoldPriceCheck_(false, now);
+          props.setProperty("LAST_GOLD_SLOT", goldSlotKey);
+          Logger.log("Gold OK (" + goldSlotKey + "): " + JSON.stringify(goldResult));
+        } catch (err) {
+          Logger.log("Gold ERROR: " + err);
+        }
+      } else {
+        Logger.log("Gold already sent for slot " + goldSlotKey + ", skipping duplicate.");
+      }
+
+      // 2. Kiểm tra tin đỏ USD đúng 1 lần mỗi sáng ở khung 07:00 VN
+      if (hourVn === 7 && props.getProperty("LAST_USD_NEWS_DATE") !== dateKey) {
+        try {
+          var newsResult = runUsdNewsCheck_(false, null, now);
+          props.setProperty("LAST_USD_NEWS_DATE", dateKey);
+          Logger.log("USD News OK: " + JSON.stringify(newsResult));
+        } catch (err) {
+          Logger.log("USD News ERROR: " + err);
+        }
       }
     } else {
-      Logger.log("Gold already sent for slot " + goldSlotKey + ", skipping duplicate.");
+      Logger.log("Outside active weekday hours (" + dayShort + " " + hourVn + "h VN), checking cached pre-news alerts only.");
     }
 
-    // 2. Kiểm tra tin đỏ USD đúng 1 lần mỗi sáng ở khung 07:00 VN
-    if (hourVn === 7 && props.getProperty("LAST_USD_NEWS_DATE") !== dateKey) {
-      try {
-        var newsResult = runUsdNewsCheck_(false, null, now);
-        props.setProperty("LAST_USD_NEWS_DATE", dateKey);
-        Logger.log("USD News OK: " + JSON.stringify(newsResult));
-      } catch (err) {
-        Logger.log("USD News ERROR: " + err);
+    // 3. Nhắc tin đỏ trước 30 phút (chạy cả ban đêm nếu đã cache sẵn tin Fed lúc 02:00 sáng)
+    try {
+      var preResult = runPreNewsAlerts_(false, now, isActiveHours);
+      if (preResult.sentCount > 0) {
+        Logger.log("Pre-news alert OK: " + JSON.stringify(preResult));
       }
+    } catch (err) {
+      Logger.log("Pre-news alert ERROR: " + err);
     }
   } finally {
     lock.releaseLock();
@@ -108,7 +117,7 @@ function runScheduled() {
 }
 
 /**
- * Chạy thử cả giá vàng và tin đỏ USD (ngày 30/12/2026) — KHÔNG gửi Telegram.
+ * Chạy thử cả giá vàng, tin đỏ USD và mẫu nhắc trước 30 phút — KHÔNG gửi Telegram.
  */
 function testDryRun() {
   var gold = runGoldPriceCheck_(true, new Date());
@@ -119,6 +128,9 @@ function testDryRun() {
 
   var noNews = runUsdNewsCheck_(true, "2026-12-27", new Date());
   Logger.log("=== USD NEWS PREVIEW (2026-12-27 - NO RED NEWS) ===\n" + noNews.message);
+
+  var sampleEvent = [{ timeMs: new Date("2026-12-30T14:45:00.000Z").getTime(), title: "Chicago PMI" }];
+  Logger.log("=== PRE-NEWS 30M PREVIEW ===\n" + buildPreNewsAlertMessage_(sampleEvent, new Date(sampleEvent[0].timeMs)));
 }
 
 /**
@@ -410,7 +422,7 @@ function fetchNewsFromShowMyTrades_(days) {
   return events;
 }
 
-function runUsdNewsCheck_(dryRun, testDateStr, nowDate) {
+function collectRedUsdEvents_(startUtc, endUtc, lookaheadHours) {
   var props = PropertiesService.getScriptProperties();
   var excludeRaw = props.getProperty("EXCLUDE_KEYWORDS");
   if (excludeRaw === null) excludeRaw = "Crude Oil";
@@ -420,16 +432,6 @@ function runUsdNewsCheck_(dryRun, testDateStr, nowDate) {
       return s.trim().toLowerCase();
     })
     .filter(Boolean);
-  var lookaheadHours = Math.max(1, Number(props.getProperty("LOOKAHEAD_HOURS") || "24"));
-
-  var startUtc;
-  if (testDateStr) {
-    startUtc = new Date(testDateStr + "T00:00:00.000Z"); // 07:00 ICT
-  } else {
-    startUtc = new Date((nowDate || new Date()).getTime());
-    startUtc.setUTCMinutes(0, 0, 0);
-  }
-  var endUtc = new Date(startUtc.getTime() + lookaheadHours * 3600000);
 
   var events = [];
   var sourceUsed = "";
@@ -503,6 +505,141 @@ function runUsdNewsCheck_(dryRun, testDateStr, nowDate) {
     .sort(function (a, b) {
       return a.timeUtc.getTime() - b.timeUtc.getTime() || a.title.localeCompare(b.title);
     });
+
+  return { sourceUsed: sourceUsed, selected: selected };
+}
+
+function saveUpcomingRedEvents_(selected, dateKey) {
+  var props = PropertiesService.getScriptProperties();
+  var compact = [];
+  for (var i = 0; i < selected.length; i++) {
+    if (selected[i].timeMode !== "exact") continue;
+    compact.push({
+      timeMs: selected[i].timeUtc.getTime(),
+      title: selected[i].title,
+    });
+  }
+  props.setProperty("UPCOMING_RED_EVENTS", JSON.stringify(compact));
+  props.setProperty("UPCOMING_RED_EVENTS_FETCHED_DATE", dateKey);
+}
+
+function parseJsonArrayProp_(raw) {
+  if (!raw) return [];
+  try {
+    var parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function buildPreNewsAlertMessage_(eventsAtTime, eventDate) {
+  var hhmm = Utilities.formatDate(eventDate, VN_TZ, "HH:mm");
+  var lines = ["⏰ <b>Còn 30 phút nữa có tin đỏ</b> (" + hhmm + " giờ VN)"];
+  for (var i = 0; i < eventsAtTime.length; i++) {
+    lines.push("• <b>" + escapeHtml_(eventsAtTime[i].title) + "</b>");
+  }
+  return lines.join("\n");
+}
+
+function runPreNewsAlerts_(dryRun, nowDate, canRefreshCache) {
+  var props = PropertiesService.getScriptProperties();
+  var now = nowDate || new Date();
+  var nowMs = now.getTime();
+  var dateKey = Utilities.formatDate(now, VN_TZ, "yyyy-MM-dd");
+
+  // Nếu bot mới được cài/cập nhật giữa ngày (sau 07:00 sáng), tải cache 1 lần để nhắc trước 30 phút trong ngày
+  if (canRefreshCache && props.getProperty("UPCOMING_RED_EVENTS_FETCHED_DATE") !== dateKey) {
+    var lookaheadHours = Math.max(1, Number(props.getProperty("LOOKAHEAD_HOURS") || "24"));
+    var endUtc = new Date(nowMs + lookaheadHours * 3600000);
+    var fetched = collectRedUsdEvents_(now, endUtc, lookaheadHours);
+    saveUpcomingRedEvents_(fetched.selected, dateKey);
+  }
+
+  var cachedEvents = parseJsonArrayProp_(props.getProperty("UPCOMING_RED_EVENTS"));
+  var sentTimestamps = parseJsonArrayProp_(props.getProperty("SENT_PRE_NEWS_TIMESTAMPS"));
+
+  var activeEvents = [];
+  for (var i = 0; i < cachedEvents.length; i++) {
+    var item = cachedEvents[i];
+    if (item && typeof item.timeMs === "number" && item.timeMs > nowMs) {
+      activeEvents.push(item);
+    }
+  }
+  if (activeEvents.length !== cachedEvents.length) {
+    props.setProperty("UPCOMING_RED_EVENTS", JSON.stringify(activeEvents));
+  }
+
+  var recentSent = [];
+  var sentMap = {};
+  for (var j = 0; j < sentTimestamps.length; j++) {
+    var ts = Number(sentTimestamps[j]);
+    if (!isNaN(ts) && ts > nowMs - 2 * 3600000) {
+      recentSent.push(ts);
+      sentMap[String(ts)] = true;
+    }
+  }
+  if (recentSent.length !== sentTimestamps.length) {
+    props.setProperty("SENT_PRE_NEWS_TIMESTAMPS", JSON.stringify(recentSent));
+  }
+
+  var grouped = {};
+  for (var k = 0; k < activeEvents.length; k++) {
+    var ev = activeEvents[k];
+    var diffMs = ev.timeMs - nowMs;
+    if (diffMs > 0 && diffMs <= PRE_NEWS_WINDOW_MS && !sentMap[String(ev.timeMs)]) {
+      var tsKey = String(ev.timeMs);
+      if (!grouped[tsKey]) grouped[tsKey] = [];
+      grouped[tsKey].push(ev);
+    }
+  }
+
+  var dueTimestamps = Object.keys(grouped).sort(function (a, b) {
+    return Number(a) - Number(b);
+  });
+
+  var messages = [];
+  var sentCount = 0;
+
+  for (var m = 0; m < dueTimestamps.length; m++) {
+    var dueKey = dueTimestamps[m];
+    var dueMs = Number(dueKey);
+    var msg = buildPreNewsAlertMessage_(grouped[dueKey], new Date(dueMs));
+    messages.push(msg);
+
+    if (!dryRun) {
+      sendTelegramMessage_(msg);
+      recentSent.push(dueMs);
+      sentMap[dueKey] = true;
+      props.setProperty("SENT_PRE_NEWS_TIMESTAMPS", JSON.stringify(recentSent));
+      sentCount++;
+    }
+  }
+
+  return { sentCount: sentCount, messages: messages };
+}
+
+function runUsdNewsCheck_(dryRun, testDateStr, nowDate) {
+  var props = PropertiesService.getScriptProperties();
+  var lookaheadHours = Math.max(1, Number(props.getProperty("LOOKAHEAD_HOURS") || "24"));
+
+  var startUtc;
+  if (testDateStr) {
+    startUtc = new Date(testDateStr + "T00:00:00.000Z"); // 07:00 ICT
+  } else {
+    startUtc = new Date((nowDate || new Date()).getTime());
+    startUtc.setUTCMinutes(0, 0, 0);
+  }
+  var endUtc = new Date(startUtc.getTime() + lookaheadHours * 3600000);
+
+  var collected = collectRedUsdEvents_(startUtc, endUtc, lookaheadHours);
+  var sourceUsed = collected.sourceUsed;
+  var selected = collected.selected;
+
+  if (!dryRun && !testDateStr) {
+    var cacheDateKey = Utilities.formatDate(nowDate || new Date(), VN_TZ, "yyyy-MM-dd");
+    saveUpcomingRedEvents_(selected, cacheDateKey);
+  }
 
   var windowLine =
     "🗓 Khung theo dõi: <code>" +
