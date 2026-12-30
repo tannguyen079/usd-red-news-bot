@@ -1,6 +1,9 @@
-# Google Apps Script — Báo giá vàng mỗi giờ + Tin đỏ USD lúc 07:00 sáng
+# Google Apps Script — Báo giá vàng mỗi 30 phút + Tin đỏ USD lúc 07:00 sáng
 
-**Khuyên dùng khi không vào được Cloudflare** — chạy hoàn toàn miễn phí trên máy chủ Google (chỉ cần tài khoản Gmail/Google sẵn có), **không phụ thuộc cron GitHub Actions**, **không bị trễ 4–6 tiếng**, **không bị tạm dừng sau 60 ngày**, và có chống gửi trùng theo giờ/ngày.
+Chạy hoàn toàn miễn phí trên máy chủ Google (chỉ cần tài khoản Gmail/Google sẵn có), **không phụ thuộc cron GitHub Actions**, **không bị trễ 4–6 tiếng**, **không bị tạm dừng sau 60 ngày**, và có chống gửi trùng theo khung 30 phút / theo ngày.
+
+- **Báo tin đỏ USD (`07:00` sáng VN, T2–T6):** Liệt kê các tin đỏ trong 24 giờ tới; nếu không có sự kiện nào, vẫn gửi thông báo **`Ngày hôm nay không có tin đỏ USD`**.
+- **Báo giá vàng XAU/USD (mỗi 30 phút, `07:00–23:59` VN, T2–T6):** Tự động gửi ở 2 khung `:00` và `:30` mỗi giờ (ví dụ `07:01`, `07:30`, `08:01`, `08:30`, ..., `23:30`).
 
 ---
 
@@ -14,12 +17,13 @@
    *(Mặc định đã tự bỏ lọc dầu thô `Crude Oil`.)*
 4. Quay lại biểu tượng **code (`<>` Editor)**:
    - Chọn hàm **`testSendGoldNow`** ở thanh trên → bấm **Run** → cấp quyền Google khi được hỏi (nếu hiện cảnh báo *Google hasn't verified this app*, bấm **Advanced → Go to ... (unsafe) → Allow** vì đây là script riêng của chính bạn). Kiểm tra Telegram nhận được giá vàng là OK!
-   - Tiếp theo chọn hàm **`setupTriggers`** → bấm **Run**. Nó tự tạo **17 lịch chạy mỗi ngày (`07:00–23:00` giờ VN)**. Bot tự bỏ qua Thứ 7/Chủ Nhật và chỉ kiểm tra tin đỏ USD 1 lần lúc `07:00` sáng.
+   - Tiếp theo chọn hàm **`setupTriggers`** → bấm **Run** *(nếu bạn đã cài bản cũ trước đó, chạy lại `setupTriggers` sẽ tự xoá 17 trigger cũ theo giờ và chuyển sang trigger mới)*. Bot tạo 1 trigger chạy mỗi 5 phút kết hợp chống gửi trùng để gửi giá vàng đều mỗi 30 phút (`07:00–23:59` VN), tự bỏ qua Thứ 7/Chủ Nhật và chỉ kiểm tra tin đỏ USD 1 lần lúc `07:00` sáng.
 
 ---
 
 ## Quản lý nhanh
-- **Test không gửi tin:** chạy hàm **`testDryRun`** → xem log ở dưới.
+- **Test không gửi tin (chỉ xem log):** chạy hàm **`testDryRun`** → xem kết quả ở **Execution log** phía dưới (hàm này cố tình **không** gửi qua Telegram).
+- **Test gửi tin thật về Telegram:** chạy **`testSendGoldNow`** (gửi giá vàng ngay) hoặc **`testSendUsdNewsNow`** (gửi tin đỏ USD hôm nay ngay).
 - **Tạm dừng / gỡ lịch:** chạy hàm **`removeTriggers`**.
-- **Lưu ý nhỏ:** Lịch `atHour(h).nearMinute(0)` của Google Apps Script sẽ chạy đều đặn mỗi khung giờ (có thể lệch tự nhiên vài phút quanh đầu giờ), ổn định hơn rất nhiều so với cron GitHub Actions.
+- **Lưu ý nhỏ:** Apps Script giới hạn tối đa 20 trigger/script, nên bot dùng 1 trigger `everyMinutes(5)` và chốt theo từng khung 30 phút (`:00` và `:30`). Nhờ vậy tin sẽ về đều quanh đầu giờ và nửa giờ (lệch tối đa ~0–4 phút, ví dụ `07:01`, `07:30`, `08:01`, `08:30`) mà không chạm giới hạn trigger.
 - **Sau khi chạy ổn:** Nhắn lại để tắt khối `schedule:` trên GitHub Actions tránh nhận trùng tin.
