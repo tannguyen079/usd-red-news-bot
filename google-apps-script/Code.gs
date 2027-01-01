@@ -524,7 +524,7 @@ function runGoldPriceCheck_(dryRun, nowDate) {
 
   var sessionLabel = inferSessionLabel_(now);
   var changeParts = formatGoldChangeParts_(quote.changeAbs, quote.changePct);
-  var lineParts = ["XAUUSD: <b>" + escapeHtml_(formatGoldPriceValue_(quote.price)) + "</b>"];
+  var lineParts = ["<b>" + escapeHtml_(formatGoldPriceValue_(quote.price)) + "</b>"];
   if (changeParts) {
     lineParts.push("<b>" + escapeHtml_(changeParts.usdText) + "</b>");
     if (changeParts.pctText) {
@@ -543,7 +543,7 @@ function runGoldPriceCheck_(dryRun, nowDate) {
         "</b>"
     );
   }
-  messageLines.push("<code>Time: " + escapeHtml_(quote.updatedLabel) + "</code>");
+  messageLines.push("<code>" + escapeHtml_(quote.updatedLabel) + "</code>");
 
   var message = messageLines.join("\n");
 
