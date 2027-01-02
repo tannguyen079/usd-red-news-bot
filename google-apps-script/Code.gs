@@ -131,7 +131,22 @@ function testDryRun() {
   Logger.log("=== USD NEWS PREVIEW (2026-12-27 - NO RED NEWS) ===\n" + noNews.message);
 
   var sampleEvent = [{ timeMs: new Date("2026-12-30T14:45:00.000Z").getTime(), title: "Chicago PMI" }];
-  Logger.log("=== PRE-NEWS 30M PREVIEW ===\n" + buildPreNewsAlertMessage_(sampleEvent, new Date(sampleEvent[0].timeMs)));
+  Logger.log(
+    "=== PRE-NEWS 30M PREVIEW ===\n" +
+      buildPreNewsAlertMessage_(
+        sampleEvent,
+        new Date(sampleEvent[0].timeMs),
+        new Date(sampleEvent[0].timeMs - 30 * 60000)
+      )
+  );
+  Logger.log(
+    "=== PRE-NEWS 10M PREVIEW ===\n" +
+      buildPreNewsAlertMessage_(
+        sampleEvent,
+        new Date(sampleEvent[0].timeMs),
+        new Date(sampleEvent[0].timeMs - 10 * 60000)
+      )
+  );
 }
 
 /**
@@ -794,9 +809,22 @@ function parseJsonArrayProp_(raw) {
   }
 }
 
-function buildPreNewsAlertMessage_(eventsAtTime, eventDate) {
+function buildPreNewsAlertMessage_(eventsAtTime, eventDate, nowDate) {
   var hhmm = Utilities.formatDate(eventDate, VN_TZ, "HH:mm");
-  var lines = ["⏰ <b>Còn 30 phút nữa có tin đỏ</b> (" + hhmm + " giờ VN)"];
+  var nowMs = (nowDate || new Date()).getTime();
+  var diffMs = eventDate.getTime() - nowMs;
+
+  var leadText;
+  if (diffMs <= 0) {
+    leadText = "Đã đến giờ ra tin đỏ";
+  } else if (diffMs < 60000) {
+    leadText = "Còn dưới 1 phút nữa có tin đỏ";
+  } else {
+    var minutesLeft = Math.round(diffMs / 60000);
+    leadText = "Còn " + minutesLeft + " phút nữa có tin đỏ";
+  }
+
+  var lines = ["⏰ <b>" + leadText + "</b> (" + hhmm + " giờ VN)"];
   for (var i = 0; i < eventsAtTime.length; i++) {
     lines.push("• <b>" + escapeHtml_(eventsAtTime[i].title) + "</b>");
   }
@@ -865,7 +893,7 @@ function runPreNewsAlerts_(dryRun, nowDate, canRefreshCache) {
   for (var m = 0; m < dueTimestamps.length; m++) {
     var dueKey = dueTimestamps[m];
     var dueMs = Number(dueKey);
-    var msg = buildPreNewsAlertMessage_(grouped[dueKey], new Date(dueMs));
+    var msg = buildPreNewsAlertMessage_(grouped[dueKey], new Date(dueMs), now);
     messages.push(msg);
 
     if (!dryRun) {
