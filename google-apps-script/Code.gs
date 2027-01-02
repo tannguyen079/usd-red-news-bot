@@ -283,6 +283,41 @@ function sendTelegramMessage_(text) {
   }
 }
 
+function sendTelegramRichMessage_(richMessage, fallbackHtmlText) {
+  var cfg = getTelegramConfig_();
+  var url = "https://api.telegram.org/bot" + cfg.token + "/sendRichMessage";
+  var resp = UrlFetchApp.fetch(url, {
+    method: "post",
+    contentType: "application/json",
+    muteHttpExceptions: true,
+    payload: JSON.stringify({
+      chat_id: cfg.chatId,
+      rich_message: richMessage,
+    }),
+  });
+  var code = resp.getResponseCode();
+  var rawText = resp.getContentText();
+  var body = null;
+  try {
+    body = JSON.parse(rawText);
+  } catch (err) {
+    body = null;
+  }
+
+  if (code >= 200 && code < 300 && body && body.ok) {
+    return;
+  }
+
+  // Fallback to classic sendMessage only on definite 4xx rejection (never on 429/5xx)
+  if (code >= 400 && code < 500 && code !== 429 && fallbackHtmlText) {
+    Logger.log("sendRichMessage rejected (" + code + "), falling back to sendMessage: " + rawText);
+    sendTelegramMessage_(fallbackHtmlText);
+    return;
+  }
+
+  throw new Error("Telegram sendRichMessage error (" + code + "): " + rawText);
+}
+
 // =============================================================================
 // XAU/USD Gold Price
 // =============================================================================
@@ -523,32 +558,48 @@ function runGoldPriceCheck_(dryRun, nowDate) {
   applyCachedGoldDailyStats_(quote, now, dryRun);
 
   var sessionLabel = inferSessionLabel_(now);
+  var priceText = formatGoldPriceValue_(quote.price);
   var changeParts = formatGoldChangeParts_(quote.changeAbs, quote.changePct);
-  var lineParts = ["<b>" + escapeHtml_(formatGoldPriceValue_(quote.price)) + "</b>"];
+  var hasRange =
+    quote.low !== null && isFinite(quote.low) && quote.high !== null && isFinite(quote.high);
+  var lowText = hasRange ? formatGoldPriceValue_(quote.low) : null;
+  var highText = hasRange ? formatGoldPriceValue_(quote.high) : null;
+
+  var lineParts = ["<b>" + escapeHtml_(priceText) + "</b>"];
+  var topRichParts = [{ type: "bold", text: priceText }];
   if (changeParts) {
     lineParts.push("<b>" + escapeHtml_(changeParts.usdText) + "</b>");
+    topRichParts.push("  ·  ");
+    topRichParts.push({ type: "bold", text: changeParts.usdText });
     if (changeParts.pctText) {
       lineParts.push("<b>" + escapeHtml_(changeParts.pctText) + "</b>");
+      topRichParts.push("  ·  ");
+      topRichParts.push({ type: "bold", text: changeParts.pctText });
     }
   }
   lineParts.push(escapeHtml_(sessionLabel));
+  topRichParts.push("  ·  " + sessionLabel);
 
   var messageLines = [lineParts.join("  ·  ")];
-  if (quote.low !== null && isFinite(quote.low) && quote.high !== null && isFinite(quote.high)) {
-    messageLines.push(
-      "L: <b>" +
-        escapeHtml_(formatGoldPriceValue_(quote.low)) +
-        "</b>   H: <b>" +
-        escapeHtml_(formatGoldPriceValue_(quote.high)) +
-        "</b>"
-    );
+  var footerRichParts = [];
+  if (hasRange) {
+    messageLines.push("L: " + escapeHtml_(lowText) + "   H: " + escapeHtml_(highText));
+    footerRichParts.push("L: " + lowText + "   H: " + highText + "\n");
   }
   messageLines.push("<code>" + escapeHtml_(quote.updatedLabel) + "</code>");
+  footerRichParts.push({ type: "code", text: quote.updatedLabel });
 
   var message = messageLines.join("\n");
+  var richMessage = {
+    skip_entity_detection: true,
+    blocks: [
+      { type: "paragraph", text: topRichParts },
+      { type: "footer", text: footerRichParts },
+    ],
+  };
 
   if (!dryRun) {
-    sendTelegramMessage_(message);
+    sendTelegramRichMessage_(richMessage, message);
   }
 
   return {
@@ -561,6 +612,7 @@ function runGoldPriceCheck_(dryRun, nowDate) {
     session: sessionLabel,
     sent: !dryRun,
     message: message,
+    richMessage: richMessage,
   };
 }
 
